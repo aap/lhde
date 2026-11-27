@@ -75,16 +75,10 @@ struct Place { std::string path; int page = 0, sx = -1, sy = -1; };
 // Z_FIT_HEIGHT: mupdf's H, the page's height in the view whatever its width (no menu item: Fit Page is that or less)
 enum ZoomMode { Z_CUSTOM, Z_FIT_PAGE, Z_FIT_WIDTH, Z_FIT_HEIGHT };
 
-struct App {
-    HWND wnd = nullptr, toolbar = nullptr, status = nullptr, view = nullptr;
-    HWND page_edit = nullptr;           // the status bar's page number, as an edit while it is typed in (page_nav)
-    HFONT status_font = nullptr;
-    int nav_pressed = 0;                // the page part's arrow held down: -1 previous, 1 next
-    HINSTANCE res = nullptr;
-    HACCEL accel = nullptr;
-    HMENU menu = nullptr;
-    HFONT font = nullptr;
-    HIMAGELIST glyphs = nullptr;
+// A tab: a document with all that is its own (each tab its own engine thread, render cache, layout, scroll position,
+// history, search and Contents tree; the window shows the active one: docs/USAGE.md "mupf")
+struct Doc {
+    int id = 0;                         // the window's number for it (engine_notify's, the timers')
     Engine* eng = nullptr;
     Cache* cache = nullptr;
     // the document
@@ -103,7 +97,7 @@ struct App {
     ZoomMode zmode = Z_FIT_WIDTH;
     double zoom = 1;
     Layout lay;
-    int sx = 0, sy = 0, vw = 0, vh = 0;
+    int sx = 0, sy = 0;
     // a reflowable document (Markdown, EPUB, ...): no page, white from edge to edge, laid out by the engine to the view's
     // width (flow_w points, asked again when the view's width changes: TIMER_REFLOW), always continuous and upright
     bool flow = false, relaying = false;
@@ -111,33 +105,15 @@ struct App {
     double flow_frac = 0;               // where the view was before a new layout, a fraction of the document's height
     int mode_before_flow = -1;          // the page layout chosen, given back when a paged document opens
     int current = 0;
-    bool in_layout = false;
-    // chrome
-    bool show_toolbar = true, show_status = true, fullscreen = false;
-    bool large_header = false;          // View > Large Header: the Explorer's size, else the Small one (sync_header)
-    // flxp.ini's mupf_autoscroll: the middle button's autoscroll, on by default; 0 turns it off (for a TrackPoint whose
-    // middle button scrolls in the X server, libinput's button scrolling, and still delivers a click on release)
-    bool autoscroll_on = true;
-    // the Contents pane: the document's outline in a tree
+    // the Contents pane: the document's outline in a tree (each tab its own, the active one's shown)
     HWND tree = nullptr;
-    bool show_toc = false, splitting = false;
-    int toc_w = PANE_DEFAULT;
     std::vector<TocItem> toc;
     std::vector<HTREEITEM> toc_items;   // the tree's row of each outline entry
     int toc_at = -1;                    // the entry the view is in, the crumbs' (-1: none)
     int toc_sel = -2;                   // the entry selected in the pane (-1: none; -2: not yet): toc_at or, when that is
                                         // in a collapsed branch, the nearest ancestor shown (follow_toc)
     int toc_chosen = -1, toc_chosen_sy = 0;   // the entry last gone to (a row, a crumb) and where that left the view
-    // the Longhorn header (shell/lhheader.h) under the Longhorn themes, the toolbar below it; none under the XP themes
-    HWND header = nullptr;
-    HWND rebar = nullptr;               // under the header: the menu band (the menu bar would lie above the header)
-    std::string crumbs_for;             // what the crumbs were made of: the document and the outline entry
-    RECT pane = {}, pane_close = {}, pane_locate = {};
-    HTHEME toolbar_theme = nullptr;     // the style's Toolbar: the status bar's layout buttons' frames (none: classic)
-    int layout_pressed = -1;            // the status bar's layout button held down (0..4, -1 none)
     // the search: its hits in page order, each a rectangle a line, the one shown
-    HWND find_edit = nullptr;           // the toolbar's Find box (the XP themes; a header without its search box)
-    bool header_find = false;           // the Find box is the Longhorn header's search box
     struct Hit { int page = 0, index = 0; std::vector<RectF> rects; };
     struct {
         uint32_t id = 0;
@@ -147,17 +123,10 @@ struct App {
         bool shown_first = false;
         std::vector<Hit> hits;
     } search;
-    // the back buffer
-    HDC mem = nullptr;
-    HBITMAP back = nullptr;
-    uint32_t* bits = nullptr;
-    int bw = 0, bh = 0;
-    RECT clip = {};     // the paint's rectangle in the view: paint_view draws into the back buffer there and nowhere else
     // history: pages left by a jump
     std::vector<Place> back_pages, fwd_pages;
     // a Markdown file (markdown.h): its title the first H1
     bool markdown = false;
-    FontFiles md_font;                  // its body's faces: the theme's UI font
     // every document is followed on disk: a write opens it again, the page, the scroll position and the zoom kept
     shell::DirWatch* watch = nullptr;   // the file's directory (an editor may write a new file and rename it over)
     long long file_stamp = -1;          // the file's mtime and size when read, to tell a change of it from its neighbours'
@@ -167,6 +136,55 @@ struct App {
     bool restore = false;               // once opened: to restore_at (a reload's view, Back to another file)
     Place restore_at;
     std::string restore_anchor;         // once opened: to this heading's anchor (a link to "other.md#part")
+    // a typesetting source (compile.h): the compiler's PDF shown, its diagnostics in a pane under the pages
+    Compiler comp;
+    std::string source;                 // the .typ or .tex file ("": the document is what it is)
+    std::string comp_out;               // the PDF, its real path
+    std::string comp_status;            // what the compiler said last (the status bar's message part)
+    std::string errors_text;            // the diagnostics of its last failed compile ("": none, the pane hidden)
+    std::string message;                // the status bar's message part, shown while it is the active tab
+};
+
+struct App {
+    HWND wnd = nullptr, toolbar = nullptr, status = nullptr, view = nullptr;
+    HWND page_edit = nullptr;           // the status bar's page number, as an edit while it is typed in (page_nav)
+    HFONT status_font = nullptr;
+    int nav_pressed = 0;                // the page part's arrow held down: -1 previous, 1 next
+    HINSTANCE res = nullptr;
+    HACCEL accel = nullptr;
+    HMENU menu = nullptr;
+    HFONT font = nullptr;
+    HIMAGELIST glyphs = nullptr;
+    // the tabs, in the tab bar's order, and the one shown
+    std::vector<Doc*> tabs;
+    Doc* active = nullptr;
+    int next_id = 1;
+    int vw = 0, vh = 0;                 // the view's size
+    bool in_layout = false;
+    // chrome
+    bool show_toolbar = true, show_status = true, fullscreen = false;
+    bool large_header = false;          // View > Large Header: the Explorer's size, else the Small one (sync_header)
+    // flxp.ini's mupf_autoscroll: the middle button's autoscroll, on by default; 0 turns it off (for a TrackPoint whose
+    // middle button scrolls in the X server, libinput's button scrolling, and still delivers a click on release)
+    bool autoscroll_on = true;
+    bool show_toc = false, splitting = false;
+    int toc_w = PANE_DEFAULT;
+    // the Longhorn header (shell/lhheader.h) under the Longhorn themes, the toolbar below it; none under the XP themes
+    HWND header = nullptr;
+    HWND rebar = nullptr;               // under the header: the menu band (the menu bar would lie above the header)
+    std::string crumbs_for;             // what the crumbs were made of: the document and the outline entry
+    RECT pane = {}, pane_close = {}, pane_locate = {};
+    HTHEME toolbar_theme = nullptr;     // the style's Toolbar: the status bar's layout buttons' frames (none: classic)
+    int layout_pressed = -1;            // the status bar's layout button held down (0..4, -1 none)
+    HWND find_edit = nullptr;           // the toolbar's Find box (the XP themes; a header without its search box)
+    bool header_find = false;           // the Find box is the Longhorn header's search box
+    // the back buffer
+    HDC mem = nullptr;
+    HBITMAP back = nullptr;
+    uint32_t* bits = nullptr;
+    int bw = 0, bh = 0;
+    RECT clip = {};     // the paint's rectangle in the view: paint_view draws into the back buffer there and nowhere else
+    FontFiles md_font;                  // Markdown's body faces, every tab's: the theme's UI font
     // the hand: a drag pans; a click on a link follows it
     bool panning = false, pan_moved = false;
     POINT pan_at = {};
@@ -178,23 +196,20 @@ struct App {
     POINT auto_at = {}, auto_pt = {};   // where it began and where the pointer is, in the view
     DWORD auto_tick = 0;
     double auto_rx = 0, auto_ry = 0;    // the fractions of a pixel not scrolled yet
-    // a typesetting source (compile.h): the compiler's PDF shown, its diagnostics in a pane under the pages
-    Compiler comp;
-    std::string source;                 // the .typ or .tex file ("": the document is what it is)
-    std::string comp_out;               // the PDF, its real path
-    std::string comp_status;            // what the compiler said last (the status bar's message part)
-    HWND errors = nullptr;              // the pane (a read-only edit), shown while the last compile failed
+    HWND errors = nullptr;              // the compiler's pane (a read-only edit), shown while the tab's last compile failed
     bool errors_on = false;
     bool trace = false;
     std::string status_text[3], shown_trace, view_trace, scroll_trace;
 };
 App g;
+// the tab worked on: the active one, or for a moment another (with_doc: its file written, its compiler's output)
+Doc* doc = nullptr;
 
 // the toolbar is a band on the menu band's row (under the Longhorn header: make_toolbar)
 bool in_band() { return g.toolbar && GetParent(g.toolbar) == g.rebar && g.rebar; }
 bool bar_drawn() { return in_band() && lhbar::enabled(); }   // lhbar draws the buttons (no TBSTATE_CHECKED: its dither)
 
-bool band_checked(int id) { return (id == CMD_FIT_PAGE && g.zmode == Z_FIT_PAGE) || (id == CMD_FIT_WIDTH && g.zmode == Z_FIT_WIDTH); }
+bool band_checked(int id) { return (id == CMD_FIT_PAGE && doc->zmode == Z_FIT_PAGE) || (id == CMD_FIT_WIDTH && doc->zmode == Z_FIT_WIDTH); }
 
 
 void trace(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -253,10 +268,10 @@ void save_state()
     put("view", "contents", g.show_toc);
     put("view", "contents_width", g.toc_w);
     put("view", "large_header", g.large_header);
-    put("view", "layout", g.mode_before_flow >= 0 ? g.mode_before_flow : g.mode);
-    put("view", "cover", g.cover);
-    put("view", "zoom_mode", g.zmode);
-    put("view", "zoom", lround(g.zoom * 1000));
+    put("view", "layout", doc->mode_before_flow >= 0 ? doc->mode_before_flow : doc->mode);
+    put("view", "cover", doc->cover);
+    put("view", "zoom_mode", doc->zmode);
+    put("view", "zoom", lround(doc->zoom * 1000));
     lhde_ini_save(s, p.c_str());
     lhde_ini_free(s);
 }
@@ -277,11 +292,11 @@ void load_state(int* x, int* y, int* w, int* h, bool* maxed)
     // (not mupf.ini's [view] autoscroll, which a build that had it off by default wrote into every mupf.ini it saved)
     g.autoscroll_on = shell::setting_flag("mupf_autoscroll", true);
     int m = state_int(st, "view", "layout", MODE_CONTINUOUS);
-    g.mode = m >= MODE_SINGLE && m <= MODE_CONTINUOUS_FACING ? (Mode)m : MODE_CONTINUOUS;
-    g.cover = state_int(st, "view", "cover", 0) != 0;
+    doc->mode = m >= MODE_SINGLE && m <= MODE_CONTINUOUS_FACING ? (Mode)m : MODE_CONTINUOUS;
+    doc->cover = state_int(st, "view", "cover", 0) != 0;
     int z = state_int(st, "view", "zoom_mode", Z_FIT_WIDTH);
-    g.zmode = z >= Z_CUSTOM && z <= Z_FIT_HEIGHT ? (ZoomMode)z : Z_FIT_WIDTH;
-    g.zoom = clamp_zoom(state_int(st, "view", "zoom", 1000) / 1000.0);
+    doc->zmode = z >= Z_CUSTOM && z <= Z_FIT_HEIGHT ? (ZoomMode)z : Z_FIT_WIDTH;
+    doc->zoom = clamp_zoom(state_int(st, "view", "zoom", 1000) / 1000.0);
     if (st) lhde_ini_free(st);
 }
 
@@ -306,7 +321,7 @@ void status_parts()
         GetTextExtentPoint32W(dc, (LPCWSTR)w.c_str(), (int)w.size(), &sz);
         return (int)sz.cx;
     };
-    std::string digits(std::to_string(std::max(1, g.pages)).size(), '8');   // (as wide as the widest page number)
+    std::string digits(std::to_string(std::max(1, doc->pages)).size(), '8');   // (as wide as the widest page number)
     int page_w = text_w(("Page " + digits + " of " + digits).c_str()) + 2 * (NAV_ARROW + 2 * NAV_PAD) + 12;
     int zoom_w = text_w("1600%") + 12 + GetSystemMetrics(SM_CXVSCROLL);
     SelectObject(dc, of);
@@ -342,11 +357,11 @@ void follow_toc();
 void update_page_box()
 {
     char b[64];
-    if (g.opened) snprintf(b, sizeof b, "Page %d of %d", g.current + 1, g.pages);
+    if (doc->opened) snprintf(b, sizeof b, "Page %d of %d", doc->current + 1, doc->pages);
     else b[0] = 0;
     set_status(1, b);
-    int z = (int)lround(g.zoom * 100);
-    if (g.opened) snprintf(b, sizeof b, "%d%%", z);
+    int z = (int)lround(doc->zoom * 100);
+    if (doc->opened) snprintf(b, sizeof b, "%d%%", z);
     else b[0] = 0;
     set_status(2, b);
     follow_toc();
@@ -354,13 +369,13 @@ void update_page_box()
 }
 
 // the document's name: the file's, a compiled source's (not its PDF's)
-std::string doc_name() { return base_of(g.source.empty() ? g.path : g.source); }
+std::string doc_name() { return base_of(doc->source.empty() ? doc->path : doc->source); }
 
 void update_title()
 {
     // a Markdown file's title is its first H1 (the page's own name, as a browser shows a README's), else the file's name
-    std::string name = !g.source.empty() ? base_of(g.source) : g.markdown && !g.title.empty() ? g.title : base_of(g.path);
-    std::string t = g.opened || !g.path.empty() || !g.source.empty() ? name + " - mupf" : "mupf";
+    std::string name = !doc->source.empty() ? base_of(doc->source) : doc->markdown && !doc->title.empty() ? doc->title : base_of(doc->path);
+    std::string t = doc->opened || !doc->path.empty() || !doc->source.empty() ? name + " - mupf" : "mupf";
     SetWindowTextW(g.wnd, WS(t));
     trace("title %s", t.c_str());
 }
@@ -385,7 +400,7 @@ void trace_where()
     ClientToScreen(g.view, &o);
     char v[64], at[64];
     snprintf(v, sizeof v, "%d %d %d %d", (int)o.x, (int)o.y, g.vw, g.vh);
-    snprintf(at, sizeof at, "%d %d %d %d", g.sx, g.sy, g.lay.width, g.lay.height);
+    snprintf(at, sizeof at, "%d %d %d %d", doc->sx, doc->sy, doc->lay.width, doc->lay.height);
     if (g.view_trace != v) trace("view %s", v);
     if (g.scroll_trace != at) trace("scroll %s", at);
     g.view_trace = v;
@@ -398,14 +413,14 @@ void update_scrollbars()
     si.cbSize = sizeof si;
     si.fMask = SIF_ALL | SIF_DISABLENOSCROLL;   // the vertical bar always there, as Acrobat's
     si.nMin = 0;
-    si.nMax = g.lay.height - 1;
+    si.nMax = doc->lay.height - 1;
     si.nPage = g.vh;
-    si.nPos = g.sy;
+    si.nPos = doc->sy;
     SetScrollInfo(g.view, SB_VERT, &si, TRUE);
     si.fMask = SIF_ALL;
-    si.nMax = (g.lay.flow ? g.vw : g.lay.width) - 1;   // a reflowable document never scrolls across: no bar
+    si.nMax = (doc->lay.flow ? g.vw : doc->lay.width) - 1;   // a reflowable document never scrolls across: no bar
     si.nPage = g.vw;
-    si.nPos = g.lay.flow ? 0 : g.sx;
+    si.nPos = doc->lay.flow ? 0 : doc->sx;
     SetScrollInfo(g.view, SB_HORZ, &si, TRUE);
     trace_where();
 }
@@ -414,26 +429,26 @@ void update_scrollbars()
 // reflowable document's column centred (wider than the view only until it is laid out again for it)
 void clamp_scroll()
 {
-    if (g.lay.flow) g.sx = (g.lay.width - g.vw) / 2;
-    g.sx = std::max(0, std::min(g.sx, g.lay.width - g.vw));
-    g.sy = std::max(0, std::min(g.sy, g.lay.height - g.vh));
+    if (doc->lay.flow) doc->sx = (doc->lay.width - g.vw) / 2;
+    doc->sx = std::max(0, std::min(doc->sx, doc->lay.width - g.vw));
+    doc->sy = std::max(0, std::min(doc->sy, doc->lay.height - g.vh));
 }
 
 // a reflowable document has no page to fit: Fit Width and Fit Page are its text at 100%, a zoom of its own its text larger
 // or smaller (laid out again to the width, as a browser's zoom)
 void compute_zoom()
 {
-    if (g.flow) { if (g.zmode != Z_CUSTOM) g.zoom = 1; }
-    else if (g.zmode == Z_FIT_WIDTH) g.zoom = fit_width(g.sizes, g.rot, g.mode, g.cover, g.current, g.vw);
-    else if (g.zmode == Z_FIT_PAGE) g.zoom = fit_page(g.sizes, g.rot, g.mode, g.cover, g.current, g.vw, g.vh);
-    else if (g.zmode == Z_FIT_HEIGHT) g.zoom = fit_page(g.sizes, g.rot, g.mode, g.cover, g.current, 1 << 20, g.vh);   // (no width to fit)
+    if (doc->flow) { if (doc->zmode != Z_CUSTOM) doc->zoom = 1; }
+    else if (doc->zmode == Z_FIT_WIDTH) doc->zoom = fit_width(doc->sizes, doc->rot, doc->mode, doc->cover, doc->current, g.vw);
+    else if (doc->zmode == Z_FIT_PAGE) doc->zoom = fit_page(doc->sizes, doc->rot, doc->mode, doc->cover, doc->current, g.vw, g.vh);
+    else if (doc->zmode == Z_FIT_HEIGHT) doc->zoom = fit_page(doc->sizes, doc->rot, doc->mode, doc->cover, doc->current, 1 << 20, g.vh);   // (no width to fit)
 }
 
 // the width in points a reflowable document is laid out at for the view: the view's width, at most GitHub's column
 // (md::MAX_WIDTH_PX, scaled by the zoom as a browser scales it), at least the engine's narrowest
 float flow_width()
 {
-    double z = g.zmode == Z_CUSTOM ? g.zoom : 1;
+    double z = doc->zmode == Z_CUSTOM ? doc->zoom : 1;
     double col = std::min((double)g.vw, md::MAX_WIDTH_PX * z);
     return (float)std::max((double)FLOW_MIN_PT, col / (z * PX_PER_PT));
 }
@@ -441,20 +456,20 @@ float flow_width()
 // the view's width changed for a reflowable document: lay it out again when it has settled
 void want_flow()
 {
-    if (!g.flow || !g.opened || fabsf(flow_width() - g.flow_w) < 0.5f) return;
+    if (!doc->flow || !doc->opened || fabsf(flow_width() - doc->flow_w) < 0.5f) return;
     SetTimer(g.view, TIMER_REFLOW, REFLOW_DELAY, nullptr);
 }
 
 void reflow()
 {
     KillTimer(g.view, TIMER_REFLOW);
-    if (g.reload) { SetTimer(g.view, TIMER_REFLOW, REFLOW_DELAY, nullptr); return; }   // (laid out once it is in)
+    if (doc->reload) { SetTimer(g.view, TIMER_REFLOW, REFLOW_DELAY, nullptr); return; }   // (laid out once it is in)
     float w = flow_width();
-    if (!g.flow || !g.opened || fabsf(w - g.flow_w) < 0.5f) return;
-    g.flow_frac = g.lay.height > 0 ? (double)g.sy / g.lay.height : 0;
-    g.flow_w = w;
-    g.gen = g.eng->layout(w);
-    g.relaying = true;   // (no renders asked until its pages come)
+    if (!doc->flow || !doc->opened || fabsf(w - doc->flow_w) < 0.5f) return;
+    doc->flow_frac = doc->lay.height > 0 ? (double)doc->sy / doc->lay.height : 0;
+    doc->flow_w = w;
+    doc->gen = doc->eng->layout(w);
+    doc->relaying = true;   // (no renders asked until its pages come)
     trace("reflow %g", w);
 }
 
@@ -465,11 +480,11 @@ Anchor anchor_at(int vx, int vy)
     Anchor a;
     a.vx = vx;
     a.vy = vy;
-    if (!g.opened || g.lay.page.empty()) return a;
-    int px = g.sx + vx, py = g.sy + vy, best = -1;
+    if (!doc->opened || doc->lay.page.empty()) return a;
+    int px = doc->sx + vx, py = doc->sy + vy, best = -1;
     long best_d = 0;
-    for (int i = 0; i < (int)g.lay.page.size(); i++) {
-        const Box& b = g.lay.page[i];
+    for (int i = 0; i < (int)doc->lay.page.size(); i++) {
+        const Box& b = doc->lay.page[i];
         if (b.empty()) continue;
         long dy = py < b.y ? b.y - py : py > b.y + b.h ? py - (b.y + b.h) : 0;
         long dx = px < b.x ? b.x - px : px > b.x + b.w ? px - (b.x + b.w) : 0;
@@ -477,7 +492,7 @@ Anchor anchor_at(int vx, int vy)
         if (best < 0 || d < best_d) { best = i; best_d = d; }
     }
     if (best < 0) return a;
-    const Box& b = g.lay.page[best];
+    const Box& b = doc->lay.page[best];
     a.page = best;
     a.fx = (double)(px - b.x) / b.w;
     a.fy = (double)(py - b.y) / b.h;
@@ -495,17 +510,17 @@ void relayout(const Anchor& anchor)
     view_size();
     Anchor a = anchor;
     if (a.centre) { a.vx = g.vw / 2; a.vy = g.vh / 2; }
-    if (g.opened && a.page >= 0 && !is_continuous(g.mode)) g.current = a.page;
+    if (doc->opened && a.page >= 0 && !is_continuous(doc->mode)) doc->current = a.page;
     compute_zoom();
-    g.lay = make_layout(g.sizes, g.rot, g.zoom, g.mode, g.cover, g.current, g.vw, g.vh, g.flow);
+    doc->lay = make_layout(doc->sizes, doc->rot, doc->zoom, doc->mode, doc->cover, doc->current, g.vw, g.vh, doc->flow);
     update_scrollbars();
     view_size();   // a scroll bar shown or hidden
-    if (g.zmode != Z_CUSTOM) compute_zoom();
-    g.lay = make_layout(g.sizes, g.rot, g.zoom, g.mode, g.cover, g.current, g.vw, g.vh, g.flow);
-    if (a.page >= 0 && a.page < (int)g.lay.page.size() && !g.lay.page[a.page].empty()) {
-        const Box& b = g.lay.page[a.page];
-        g.sx = b.x + (int)lround(a.fx * b.w) - a.vx;
-        g.sy = b.y + (int)lround(a.fy * b.h) - a.vy;
+    if (doc->zmode != Z_CUSTOM) compute_zoom();
+    doc->lay = make_layout(doc->sizes, doc->rot, doc->zoom, doc->mode, doc->cover, doc->current, g.vw, g.vh, doc->flow);
+    if (a.page >= 0 && a.page < (int)doc->lay.page.size() && !doc->lay.page[a.page].empty()) {
+        const Box& b = doc->lay.page[a.page];
+        doc->sx = b.x + (int)lround(a.fx * b.w) - a.vx;
+        doc->sy = b.y + (int)lround(a.fy * b.h) - a.vy;
     }
     clamp_scroll();
     update_scrollbars();
@@ -518,9 +533,9 @@ void relayout(const Anchor& anchor)
 // moved the pixels and invalidated what they do not cover)
 void scrolled(bool repaint)
 {
-    if (g.opened && is_continuous(g.mode)) {
-        int c = current_page(g.lay, g.sx, g.sy, g.vw, g.vh);
-        if (c >= 0) g.current = c;
+    if (doc->opened && is_continuous(doc->mode)) {
+        int c = current_page(doc->lay, doc->sx, doc->sy, g.vw, g.vh);
+        if (c >= 0) doc->current = c;
     }
     update_page_box();
     request();
@@ -533,12 +548,12 @@ RECT autoscroll_mark_rect();
 // strip uncovered painted; the autoscroll mark stays where it is, so it is painted again there and where the copy took it
 void scroll_to(int x, int y)
 {
-    int ox = g.sx, oy = g.sy;
-    g.sx = x;
-    g.sy = y;
+    int ox = doc->sx, oy = doc->sy;
+    doc->sx = x;
+    doc->sy = y;
     clamp_scroll();
     update_scrollbars();
-    int dx = ox - g.sx, dy = oy - g.sy;
+    int dx = ox - doc->sx, dy = oy - doc->sy;
     if (!g.back || (!dx && !dy) || abs(dx) >= g.vw || abs(dy) >= g.vh) { scrolled(); return; }
     ScrollWindowEx(g.view, dx, dy, nullptr, nullptr, nullptr, nullptr, SW_INVALIDATE);
     if (g.autoscroll) {
@@ -553,31 +568,31 @@ void scroll_to(int x, int y)
 // to page p (y points down it): the page's top at the view's top
 void go_page(int p, float y_pt = 0, bool history = true)
 {
-    if (!g.opened || g.pages <= 0) return;
-    p = std::max(0, std::min(p, g.pages - 1));
-    if (history && p != g.current) {
+    if (!doc->opened || doc->pages <= 0) return;
+    p = std::max(0, std::min(p, doc->pages - 1));
+    if (history && p != doc->current) {
         Place here;
-        here.path = g.path;
-        here.page = g.current;
-        g.back_pages.push_back(here);
-        g.fwd_pages.clear();
+        here.path = doc->path;
+        here.page = doc->current;
+        doc->back_pages.push_back(here);
+        doc->fwd_pages.clear();
     }
-    g.current = p;
-    if (!is_continuous(g.mode)) {
+    doc->current = p;
+    if (!is_continuous(doc->mode)) {
         Anchor none;
         relayout(none);
     }
-    const Box& b = g.lay.page[p];
+    const Box& b = doc->lay.page[p];
     if (b.empty()) return;
     double px = 0, py = 0;
-    page_to_px(0, y_pt, g.sizes[p], g.rot, g.zoom, &px, &py);
-    int top = y_pt > 0 && g.rot == 0 ? b.y + (int)py : b.y - (g.lay.flow ? 0 : PAGE_GAP / 2);
-    if (!is_continuous(g.mode)) top = y_pt > 0 && g.rot == 0 ? (int)py : 0;
-    g.sy = top;
+    page_to_px(0, y_pt, doc->sizes[p], doc->rot, doc->zoom, &px, &py);
+    int top = y_pt > 0 && doc->rot == 0 ? b.y + (int)py : b.y - (doc->lay.flow ? 0 : PAGE_GAP / 2);
+    if (!is_continuous(doc->mode)) top = y_pt > 0 && doc->rot == 0 ? (int)py : 0;
+    doc->sy = top;
     clamp_scroll();
     update_scrollbars();
-    if (is_continuous(g.mode)) {
-        g.current = p;   // the page asked for, even when the next shows more of itself
+    if (is_continuous(doc->mode)) {
+        doc->current = p;   // the page asked for, even when the next shows more of itself
         update_page_box();
         request();
         InvalidateRect(g.view, nullptr, FALSE);
@@ -587,11 +602,11 @@ void go_page(int p, float y_pt = 0, bool history = true)
 // the next or previous spread's first page
 int step_page(int dir)
 {
-    int s = spread_of(g.current, g.mode, g.cover) + dir;
-    int n = spread_count(g.pages, g.mode, g.cover);
+    int s = spread_of(doc->current, doc->mode, doc->cover) + dir;
+    int n = spread_count(doc->pages, doc->mode, doc->cover);
     if (s < 0 || s >= n) return -1;
     int l, r;
-    spread_pages(s, g.pages, g.mode, g.cover, &l, &r);
+    spread_pages(s, doc->pages, doc->mode, doc->cover, &l, &r);
     return l >= 0 ? l : r;
 }
 
@@ -600,54 +615,54 @@ void next_page(int dir, bool to_bottom = false)
     int p = step_page(dir);
     if (p < 0) return;
     go_page(p, 0, false);
-    if (to_bottom && !is_continuous(g.mode)) scroll_to(g.sx, g.lay.height);
+    if (to_bottom && !is_continuous(doc->mode)) scroll_to(doc->sx, doc->lay.height);
 }
 
 // a screen down or up (Space): past the end of the page in the single modes to the next one
 void scroll_screen(int dir)
 {
     int step = std::max(LINE, g.vh - LINE);
-    if (!is_continuous(g.mode)) {
-        if (dir > 0 && g.sy + g.vh >= g.lay.height) { next_page(1); return; }
-        if (dir < 0 && g.sy <= 0) { next_page(-1, true); return; }
+    if (!is_continuous(doc->mode)) {
+        if (dir > 0 && doc->sy + g.vh >= doc->lay.height) { next_page(1); return; }
+        if (dir < 0 && doc->sy <= 0) { next_page(-1, true); return; }
     }
-    scroll_to(g.sx, g.sy + dir * step);
+    scroll_to(doc->sx, doc->sy + dir * step);
 }
 
 void scroll_lines(int dy)
 {
-    if (!is_continuous(g.mode) && g.opened) {
-        if (dy > 0 && g.sy + g.vh >= g.lay.height) { next_page(1); return; }
-        if (dy < 0 && g.sy <= 0) { next_page(-1, true); return; }
+    if (!is_continuous(doc->mode) && doc->opened) {
+        if (dy > 0 && doc->sy + g.vh >= doc->lay.height) { next_page(1); return; }
+        if (dy < 0 && doc->sy <= 0) { next_page(-1, true); return; }
     }
-    scroll_to(g.sx, g.sy + dy);
+    scroll_to(doc->sx, doc->sy + dy);
 }
 
 // Page Up and Down (and mupdf's , and .): the previous or next page or spread (Acrobat's); a reflowable document has no
 // pages to step through (a Markdown file is one tall page, an EPUB's chapter one): a screen up or down, as a browser's
 void page_key(int dir)
 {
-    if (g.lay.flow) scroll_screen(dir);
+    if (doc->lay.flow) scroll_screen(dir);
     else next_page(dir);
 }
 
 // Home and End (mupdf's g and G): the first or last page; a reflowable document's top or bottom
 void go_end(int dir)
 {
-    if (!g.opened) return;
-    if (g.lay.flow) scroll_to(g.sx, dir < 0 ? 0 : g.lay.height);
-    else go_page(dir < 0 ? 0 : g.pages - 1);
+    if (!doc->opened) return;
+    if (doc->lay.flow) scroll_to(doc->sx, dir < 0 ? 0 : doc->lay.height);
+    else go_page(dir < 0 ? 0 : doc->pages - 1);
 }
 
 void set_zoom(ZoomMode m, double z, const Anchor& a)
 {
-    g.zmode = m;
-    if (m == Z_CUSTOM) g.zoom = clamp_zoom(z);
+    doc->zmode = m;
+    if (m == Z_CUSTOM) doc->zoom = clamp_zoom(z);
     relayout(a);
-    trace("zoom %d%%", (int)lround(g.zoom * 100));
+    trace("zoom %d%%", (int)lround(doc->zoom * 100));
 }
 
-Anchor centre_anchor() { return anchor_at(g.vw / 2, is_continuous(g.mode) ? 0 : g.vh / 2); }
+Anchor centre_anchor() { return anchor_at(g.vw / 2, is_continuous(doc->mode) ? 0 : g.vh / 2); }
 Anchor resize_anchor() { Anchor a = anchor_at(g.vw / 2, g.vh / 2); a.centre = true; return a; }
 Anchor top_anchor() { return anchor_at(g.vw / 2, 0); }
 
@@ -657,38 +672,38 @@ Anchor top_anchor() { return anchor_at(g.vw / 2, 0); }
 // goes: ahead two, behind one) while the cache has room
 void request()
 {
-    if (!g.opened || !g.eng || g.relaying) return;
+    if (!doc->opened || !doc->eng || doc->relaying) return;
     std::vector<Job> jobs;
-    std::vector<int> in = pages_in_view(g.lay, g.sx, g.sy, g.vw, g.vh);
-    size_t room = g.cache->budget();
+    std::vector<int> in = pages_in_view(doc->lay, doc->sx, doc->sy, g.vw, g.vh);
+    size_t room = doc->cache->budget();
     for (int p : in) {
-        Box part = render_part(g.lay.page[p], g.sx, g.sy, g.vw, g.vh);
+        Box part = render_part(doc->lay.page[p], doc->sx, doc->sy, g.vw, g.vh);
         if (part.empty()) continue;
         room -= std::min(room, (size_t)part.w * part.h * 4);
-        if (g.cache->covered(p, g.rot, g.zoom, part)) continue;
-        jobs.push_back({ p, g.rot, g.zoom, part });
+        if (doc->cache->covered(p, doc->rot, doc->zoom, part)) continue;
+        jobs.push_back({ p, doc->rot, doc->zoom, part });
     }
     auto prefetch = [&](int p) {
-        if (p < 0 || p >= g.pages) return;
+        if (p < 0 || p >= doc->pages) return;
         int w, h;
-        page_px(g.sizes[p], g.rot, g.zoom, &w, &h);
+        page_px(doc->sizes[p], doc->rot, doc->zoom, &w, &h);
         size_t bytes = (size_t)w * h * 4;
         if (bytes > WHOLE_TILE_MAX || bytes > room) return;
         room -= bytes;
         Box whole = { 0, 0, w, h };
-        if (!g.cache->covered(p, g.rot, g.zoom, whole)) jobs.push_back({ p, g.rot, g.zoom, whole });
+        if (!doc->cache->covered(p, doc->rot, doc->zoom, whole)) jobs.push_back({ p, doc->rot, doc->zoom, whole });
     };
-    int first = in.empty() ? g.current : in.front(), last = in.empty() ? g.current : in.back();
+    int first = in.empty() ? doc->current : in.front(), last = in.empty() ? doc->current : in.back();
     // the single modes: the neighbouring spreads
-    if (!is_continuous(g.mode)) {
-        int l, r, s = spread_of(g.current, g.mode, g.cover);
-        spread_pages(s, g.pages, g.mode, g.cover, &l, &r);
+    if (!is_continuous(doc->mode)) {
+        int l, r, s = spread_of(doc->current, doc->mode, doc->cover);
+        spread_pages(s, doc->pages, doc->mode, doc->cover, &l, &r);
         first = l >= 0 ? l : r;
         last = r >= 0 ? r : l;
     }
     for (int i = 1; i <= PREFETCH_AHEAD; i++) prefetch(last + i);
     for (int i = 1; i <= PREFETCH_BEHIND; i++) prefetch(first - i);
-    g.eng->want(jobs);
+    doc->eng->want(jobs);
 }
 
 void make_back()
@@ -726,8 +741,8 @@ void draw_tile(const Tile* t, int bx, int by, int bwid, int bhei, bool same_zoom
 {
     if (t->full_w <= 0 || t->full_h <= 0) return;
     bool exact = same_zoom || (!stale && bwid == t->full_w && bhei == t->full_h);   // the box and mupdf's may differ by a pixel
-    double kx = exact ? 1 : stale ? g.zoom / t->zoom : (double)bwid / t->full_w;
-    double ky = exact ? 1 : stale ? g.zoom / t->zoom : (double)bhei / t->full_h;
+    double kx = exact ? 1 : stale ? doc->zoom / t->zoom : (double)bwid / t->full_w;
+    double ky = exact ? 1 : stale ? doc->zoom / t->zoom : (double)bhei / t->full_h;
     int dx0 = bx + (int)floor(t->x * kx), dy0 = by + (int)floor(t->y * ky);
     int dx1 = bx + (int)ceil((t->x + t->w) * kx), dy1 = by + (int)ceil((t->y + t->h) * ky);
     dx1 = std::min(dx1, bx + bwid);
@@ -758,8 +773,8 @@ void draw_tile(const Tile* t, int bx, int by, int bwid, int bhei, bool same_zoom
 RECT hit_rect(int page, const RectF& r, int x, int y)
 {
     double ax, ay, bx, by;
-    page_to_px(r.x0, r.y0, g.sizes[page], g.rot, g.zoom, &ax, &ay);
-    page_to_px(r.x1, r.y1, g.sizes[page], g.rot, g.zoom, &bx, &by);
+    page_to_px(r.x0, r.y0, doc->sizes[page], doc->rot, doc->zoom, &ax, &ay);
+    page_to_px(r.x1, r.y1, doc->sizes[page], doc->rot, doc->zoom, &bx, &by);
     RECT o = { x + (int)floor(std::min(ax, bx)), y + (int)floor(std::min(ay, by)), x + (int)ceil(std::max(ax, bx)),
                y + (int)ceil(std::max(ay, by)) };
     return o;
@@ -769,11 +784,11 @@ RECT hit_rect(int page, const RectF& r, int x, int y)
 // with the selection colour instead (mupf's colours; Acrobat 6 selected the hit shown alone)
 void paint_hits(int page, int x, int y, const Box& b)
 {
-    auto& hits = g.search.hits;
-    auto it = std::lower_bound(hits.begin(), hits.end(), page, [](const App::Hit& h, int p) { return h.page < p; });
+    auto& hits = doc->search.hits;
+    auto it = std::lower_bound(hits.begin(), hits.end(), page, [](const Doc::Hit& h, int p) { return h.page < p; });
     COLORREF sel = GetSysColor(COLOR_HIGHLIGHT);
     for (; it != hits.end() && it->page == page; ++it) {
-        bool current = g.search.current == (int)(it - hits.begin());
+        bool current = doc->search.current == (int)(it - hits.begin());
         for (const RectF& rf : it->rects) {
             RECT r = hit_rect(page, rf, x, y);
             int x0 = std::max({ (int)g.clip.left, (int)r.left, x }), y0 = std::max({ (int)g.clip.top, (int)r.top, y });
@@ -806,27 +821,27 @@ void paint_view(HDC dc, const RECT& rc)
     g.clip = { std::max(0, (int)rc.left), std::max(0, (int)rc.top), std::min(g.bw, (int)rc.right), std::min(g.bh, (int)rc.bottom) };
     if (g.clip.right <= g.clip.left || g.clip.bottom <= g.clip.top) return;
     // mupdf's grey around the pages (WORKSPACE); a reflowable document white from edge to edge, as a browser shows a page
-    fill(0, 0, g.bw, g.bh, g.lay.flow ? 0xffffffff : WORKSPACE);
+    fill(0, 0, g.bw, g.bh, doc->lay.flow ? 0xffffffff : WORKSPACE);
     std::string shown;
-    if (g.opened) {
-        for (int p : pages_in_view(g.lay, g.sx, g.sy, g.vw, g.vh)) {
-            const Box& b = g.lay.page[p];
-            int x = b.x - g.sx, y = b.y - g.sy;
+    if (doc->opened) {
+        for (int p : pages_in_view(doc->lay, doc->sx, doc->sy, g.vw, g.vh)) {
+            const Box& b = doc->lay.page[p];
+            int x = b.x - doc->sx, y = b.y - doc->sy;
             // a page: white, a 1 px black frame, a 2 px shadow below and to the right (Acrobat's); a reflowable
             // document's pages are not pages: no frame, no shadow
-            if (!g.lay.flow) {
+            if (!doc->lay.flow) {
                 fill(x + 2, y + b.h, b.w, 2, 0xff404040);
                 fill(x + b.w, y + 2, 2, b.h, 0xff404040);
             }
             fill(x, y, b.w, b.h, 0xffffffff);
             bool exact = false;
-            for (const Tile* t : g.cache->tiles_for(p, g.rot, g.zoom)) {
-                bool fresh = g.cache->fresh(t), same = fresh && t->same_zoom(g.zoom);
+            for (const Tile* t : doc->cache->tiles_for(p, doc->rot, doc->zoom)) {
+                bool fresh = doc->cache->fresh(t), same = fresh && t->same_zoom(doc->zoom);
                 draw_tile(t, x, y, b.w, b.h, same, !fresh);
                 exact = exact || same;
             }
             paint_hits(p, x, y, b);
-            if (!g.lay.flow) {
+            if (!doc->lay.flow) {
                 fill(x - 1, y - 1, b.w + 2, 1, 0xff000000);
                 fill(x - 1, y + b.h, b.w + 2, 1, 0xff000000);
                 fill(x - 1, y, 1, b.h, 0xff000000);
@@ -867,10 +882,10 @@ long long file_stamp(const std::string& path)
 
 void unwatch_file()
 {
-    if (!g.watch) return;
-    if (g.watch->fd() >= 0) sys::unwatch_fd(g.watch->fd());
-    delete g.watch;
-    g.watch = nullptr;
+    if (!doc->watch) return;
+    if (doc->watch->fd() >= 0) sys::unwatch_fd(doc->watch->fd());
+    delete doc->watch;
+    doc->watch = nullptr;
     KillTimer(g.wnd, TIMER_RELOAD);
     trace("watch off");
 }
@@ -880,51 +895,51 @@ void unwatch_file()
 void watch_file()
 {
     unwatch_file();
-    size_t slash = g.path.rfind('/');
+    size_t slash = doc->path.rfind('/');
     if (slash == std::string::npos) return;
-    g.watch = new shell::DirWatch;
-    if (!g.watch->watch(slash ? g.path.substr(0, slash) : "/") || g.watch->fd() < 0) {
-        delete g.watch;
-        g.watch = nullptr;
+    doc->watch = new shell::DirWatch;
+    if (!doc->watch->watch(slash ? doc->path.substr(0, slash) : "/") || doc->watch->fd() < 0) {
+        delete doc->watch;
+        doc->watch = nullptr;
         trace("watch none");
         return;
     }
-    sys::watch_fd(g.watch->fd(), [](int, void*) {
-        if (g.watch && g.watch->take()) SetTimer(g.wnd, TIMER_RELOAD, RELOAD_DELAY, nullptr);
+    sys::watch_fd(doc->watch->fd(), [](int, void*) {
+        if (doc->watch && doc->watch->take()) SetTimer(g.wnd, TIMER_RELOAD, RELOAD_DELAY, nullptr);
     }, nullptr);
-    trace("watch %s", g.watch->dir().c_str());
+    trace("watch %s", doc->watch->dir().c_str());
 }
 
 void close_doc()
 {
-    if (g.eng) g.eng->close();
-    g.cache->clear();
-    g.opened = false;
-    g.pages = 0;
-    g.sizes.clear();
-    g.links.clear();
-    g.toc.clear();
-    g.search.needle.clear();
-    g.search.hits.clear();
-    g.search.current = -1;
-    g.search.done = true;
+    if (doc->eng) doc->eng->close();
+    doc->cache->clear();
+    doc->opened = false;
+    doc->pages = 0;
+    doc->sizes.clear();
+    doc->links.clear();
+    doc->toc.clear();
+    doc->search.needle.clear();
+    doc->search.hits.clear();
+    doc->search.current = -1;
+    doc->search.done = true;
     fill_toc();
-    g.title.clear();
-    g.format.clear();
-    g.error.clear();
+    doc->title.clear();
+    doc->format.clear();
+    doc->error.clear();
     unwatch_file();
     KillTimer(g.wnd, TIMER_RELOAD);
-    g.reload = false;
-    g.flow = g.relaying = false;
-    g.flow_w = 0;
+    doc->reload = false;
+    doc->flow = doc->relaying = false;
+    doc->flow_w = 0;
     KillTimer(g.view, TIMER_REFLOW);
-    if (g.mode_before_flow >= 0) { g.mode = (Mode)g.mode_before_flow; g.mode_before_flow = -1; }
-    g.current = 0;
-    if (!g.keep_history) {
-        g.back_pages.clear();
-        g.fwd_pages.clear();
+    if (doc->mode_before_flow >= 0) { doc->mode = (Mode)doc->mode_before_flow; doc->mode_before_flow = -1; }
+    doc->current = 0;
+    if (!doc->keep_history) {
+        doc->back_pages.clear();
+        doc->fwd_pages.clear();
     }
-    g.sx = g.sy = 0;
+    doc->sx = doc->sy = 0;
     set_status(0, "");
     Anchor none;
     relayout(none);
@@ -934,19 +949,19 @@ void open_doc(const std::string& path, const std::string& password = std::string
 {
     close_doc();
     char* abs = realpath(path.c_str(), nullptr);
-    g.path = abs ? abs : path;
+    doc->path = abs ? abs : path;
     free(abs);
-    g.password_tried = !password.empty();
-    g.password = password;
-    g.markdown = md::is_markdown(g.path);
-    g.file_stamp = file_stamp(g.path);
+    doc->password_tried = !password.empty();
+    doc->password = password;
+    doc->markdown = md::is_markdown(doc->path);
+    doc->file_stamp = file_stamp(doc->path);
     // (a reflowable document is laid out to the view at once: the width is asked of every document, used by those)
     view_size();
-    g.gen = g.eng->open(g.path, password, flow_width());
-    g.cache->set_gen(g.gen);
+    doc->gen = doc->eng->open(doc->path, password, flow_width());
+    doc->cache->set_gen(doc->gen);
     set_status(0, "Opening...");
     update_title();
-    trace("open %s", g.path.c_str());
+    trace("open %s", doc->path.c_str());
 }
 
 // the same file again (written on disk, File > Reload, the theme's font changed), the view where it was: the engine opens
@@ -955,20 +970,20 @@ void open_doc(const std::string& path, const std::string& password = std::string
 // position and the zoom are kept (OPENED: restore), the history, the outline's expansion when it is the same, the search.
 void reload_doc()
 {
-    if (g.path.empty()) return;
-    if (!g.opened) { open_doc(g.path, g.password); return; }   // (nothing shown: an open)
+    if (doc->path.empty()) return;
+    if (!doc->opened) { open_doc(doc->path, doc->password); return; }   // (nothing shown: an open)
     KillTimer(g.wnd, TIMER_RELOAD);
-    g.restore = true;
-    g.restore_at = { g.path, g.current, g.sx, g.sy };
-    g.restore_anchor.clear();
-    g.reload = true;
-    g.file_stamp = file_stamp(g.path);
+    doc->restore = true;
+    doc->restore_at = { doc->path, doc->current, doc->sx, doc->sy };
+    doc->restore_anchor.clear();
+    doc->reload = true;
+    doc->file_stamp = file_stamp(doc->path);
     KillTimer(g.view, TIMER_REFLOW);
     view_size();
-    g.gen = g.eng->open(g.path, g.password, flow_width());
-    g.cache->set_gen(g.gen);
-    g.relaying = true;
-    trace("reload %s", g.path.c_str());
+    doc->gen = doc->eng->open(doc->path, doc->password, flow_width());
+    doc->cache->set_gen(doc->gen);
+    doc->relaying = true;
+    trace("reload %s", doc->path.c_str());
 }
 
 // another document from the history or a link, the history kept; to the place once it is open
@@ -976,13 +991,13 @@ void stop_compile();
 
 void open_place(const Place& p, const std::string& anchor = std::string())
 {
-    if (!g.source.empty() && p.path != g.comp_out) stop_compile();
-    g.restore = true;
-    g.restore_at = p;
-    g.restore_anchor = anchor;
-    g.keep_history = true;
+    if (!doc->source.empty() && p.path != doc->comp_out) stop_compile();
+    doc->restore = true;
+    doc->restore_at = p;
+    doc->restore_anchor = anchor;
+    doc->keep_history = true;
     open_doc(p.path);
-    g.keep_history = false;
+    doc->keep_history = false;
 }
 
 // ---- a typesetting source: its compiler's PDF -------------------------------------------------------------------------
@@ -1003,12 +1018,12 @@ void show_errors(const std::string& text)
 
 void stop_compile()
 {
-    if (g.comp.fd() >= 0) sys::unwatch_fd(g.comp.fd());
-    if (g.comp.running()) trace("compiler stopped");
-    g.comp.stop();
-    g.source.clear();
-    g.comp_out.clear();
-    g.comp_status.clear();
+    if (doc->comp.fd() >= 0) sys::unwatch_fd(doc->comp.fd());
+    if (doc->comp.running()) trace("compiler stopped");
+    doc->comp.stop();
+    doc->source.clear();
+    doc->comp_out.clear();
+    doc->comp_status.clear();
     show_errors("");
 }
 
@@ -1016,32 +1031,32 @@ void stop_compile()
 // the last good PDF staying
 void on_compiler()
 {
-    int fd = g.comp.fd();
-    std::vector<Compiler::Result> rs = g.comp.take();
-    if (g.comp.fd() < 0 && fd >= 0) sys::unwatch_fd(fd);   // (it ended: take closed the pipe)
-    std::string prog = Compiler::program(g.comp.kind());
+    int fd = doc->comp.fd();
+    std::vector<Compiler::Result> rs = doc->comp.take();
+    if (doc->comp.fd() < 0 && fd >= 0) sys::unwatch_fd(fd);   // (it ended: take closed the pipe)
+    std::string prog = Compiler::program(doc->comp.kind());
     for (const Compiler::Result& r : rs) {
         switch (r.what) {
         case Compiler::Result::COMPILED: {
             trace("compiled %s", r.summary.c_str());
             show_errors("");
-            g.comp_status = prog + ": " + r.summary;
-            set_status(0, g.comp_status);
-            if (g.path != g.comp_out || (!g.opened && !g.reload)) open_doc(g.comp_out);
-            else if (file_stamp(g.comp_out) != g.file_stamp) reload_doc();
+            doc->comp_status = prog + ": " + r.summary;
+            set_status(0, doc->comp_status);
+            if (doc->path != doc->comp_out || (!doc->opened && !doc->reload)) open_doc(doc->comp_out);
+            else if (file_stamp(doc->comp_out) != doc->file_stamp) reload_doc();
             break;
         }
         case Compiler::Result::FAILED:
             trace("compile failed %s", r.summary.c_str());
             show_errors(r.text);
-            g.comp_status = prog + ": " + r.summary + (g.opened ? " (the last good document is shown)" : "");
-            set_status(0, g.comp_status);
+            doc->comp_status = prog + ": " + r.summary + (doc->opened ? " (the last good document is shown)" : "");
+            set_status(0, doc->comp_status);
             break;
         case Compiler::Result::ENDED:
             trace("compiler ended %s", r.summary.c_str());
             if (!r.text.empty()) show_errors(r.text);
-            g.comp_status = prog + " " + r.summary;
-            set_status(0, g.comp_status);
+            doc->comp_status = prog + " " + r.summary;
+            set_status(0, doc->comp_status);
             break;
         }
     }
@@ -1056,28 +1071,28 @@ bool open_source(const std::string& path)
     stop_compile();
     close_doc();
     char* abs = realpath(path.c_str(), nullptr);
-    g.source = abs ? abs : path;
+    doc->source = abs ? abs : path;
     free(abs);
-    g.path.clear();
+    doc->path.clear();
     char st[4096];
     std::string parent = lhde_state_dir(st, sizeof st) ? st : "/tmp";
     Compiler::sweep(parent, "mupf-");
     std::string dir = parent + "/mupf-" + std::to_string((long)getpid());
     std::string err;
-    if (!g.comp.start(k, g.source, dir, &err)) {
-        g.comp_status = "Cannot show " + base_of(g.source) + ": " + err;
-        set_status(0, g.comp_status);
+    if (!doc->comp.start(k, doc->source, dir, &err)) {
+        doc->comp_status = "Cannot show " + base_of(doc->source) + ": " + err;
+        set_status(0, doc->comp_status);
         trace("compile none %s", err.c_str());
         update_title();
         return true;
     }
     char* real = realpath(dir.c_str(), nullptr);
-    g.comp_out = (real ? std::string(real) : dir) + "/" + base_of(g.comp.output());
+    doc->comp_out = (real ? std::string(real) : dir) + "/" + base_of(doc->comp.output());
     free(real);
-    sys::watch_fd(g.comp.fd(), [](int, void*) { on_compiler(); }, nullptr);
-    g.comp_status = std::string(Compiler::program(k)) + ": compiling...";
-    set_status(0, g.comp_status);
-    trace("compile %s %s", Compiler::program(k), g.comp_out.c_str());
+    sys::watch_fd(doc->comp.fd(), [](int, void*) { on_compiler(); }, nullptr);
+    doc->comp_status = std::string(Compiler::program(k)) + ": compiling...";
+    set_status(0, doc->comp_status);
+    trace("compile %s %s", Compiler::program(k), doc->comp_out.c_str());
     update_title();
     return true;
 }
@@ -1093,7 +1108,7 @@ void open_file(const std::string& path)
 // to a place: in this document at once, another one opened
 void go_place(const Place& p)
 {
-    if (p.path != g.path) { open_place(p); return; }
+    if (p.path != doc->path) { open_place(p); return; }
     if (p.sy >= 0) scroll_to(p.sx, p.sy);
     else go_page(p.page, 0, false);
 }
@@ -1102,9 +1117,9 @@ void go_place(const Place& p)
 Place here_place(bool position)
 {
     Place p;
-    p.path = g.path;
-    p.page = g.current;
-    if (position) { p.sx = g.sx; p.sy = g.sy; }
+    p.path = doc->path;
+    p.page = doc->current;
+    if (position) { p.sx = doc->sx; p.sy = doc->sy; }
     return p;
 }
 
@@ -1115,115 +1130,115 @@ void start_search(const std::string& needle);
 // of it; the tiles of the former layout drawn until the new ones come; the search done again
 void relaid(Event& e)
 {
-    g.relaying = false;
-    g.cache->set_gen(g.gen);
-    g.pages = e.pages;
-    g.sizes = e.sizes;
+    doc->relaying = false;
+    doc->cache->set_gen(doc->gen);
+    doc->pages = e.pages;
+    doc->sizes = e.sizes;
     // the same entries (a Markdown file's headings): the tree as it is, expanded as it was; their places are new
-    bool same = e.toc.size() == g.toc.size();
-    for (size_t i = 0; same && i < e.toc.size(); i++) same = e.toc[i].title == g.toc[i].title && e.toc[i].level == g.toc[i].level;
-    g.toc = std::move(e.toc);
-    g.flow_w = e.flow_w;
-    g.links.clear();
+    bool same = e.toc.size() == doc->toc.size();
+    for (size_t i = 0; same && i < e.toc.size(); i++) same = e.toc[i].title == doc->toc[i].title && e.toc[i].level == doc->toc[i].level;
+    doc->toc = std::move(e.toc);
+    doc->flow_w = e.flow_w;
+    doc->links.clear();
     if (!same) fill_toc();
-    g.current = std::min(g.current, g.pages - 1);
+    doc->current = std::min(doc->current, doc->pages - 1);
     Anchor none;
     relayout(none);
-    g.sy = (int)lround(g.flow_frac * g.lay.height);
+    doc->sy = (int)lround(doc->flow_frac * doc->lay.height);
     clamp_scroll();
     update_scrollbars();
     scrolled();
-    trace("relaid %d pages %g", g.pages, g.flow_w);
-    if (!g.search.needle.empty()) start_search(g.search.needle);
+    trace("relaid %d pages %g", doc->pages, doc->flow_w);
+    if (!doc->search.needle.empty()) start_search(doc->search.needle);
 }
 
 void on_engine()
 {
     Event e;
     bool sizes_changed = false, reload = false;
-    while (g.eng->take(e)) {
-        if (e.gen != g.gen) { delete e.tile; continue; }
+    while (doc->eng->take(e)) {
+        if (e.gen != doc->gen) { delete e.tile; continue; }
         switch (e.kind) {
         case Event::OPENED:
             if (e.relaid) { relaid(e); break; }
-            reload = g.reload;
-            g.reload = g.relaying = false;
-            g.reload_tries = 0;
-            g.opened = true;
-            g.pages = e.pages;
-            g.sizes = e.sizes;
-            g.title = e.title;
-            g.format = e.format;
+            reload = doc->reload;
+            doc->reload = doc->relaying = false;
+            doc->reload_tries = 0;
+            doc->opened = true;
+            doc->pages = e.pages;
+            doc->sizes = e.sizes;
+            doc->title = e.title;
+            doc->format = e.format;
             if (reload) {   // the same entries: the tree as it is, expanded as it was
-                bool same = e.toc.size() == g.toc.size();
-                for (size_t i = 0; same && i < e.toc.size(); i++) same = e.toc[i].title == g.toc[i].title && e.toc[i].level == g.toc[i].level;
-                g.toc = std::move(e.toc);
+                bool same = e.toc.size() == doc->toc.size();
+                for (size_t i = 0; same && i < e.toc.size(); i++) same = e.toc[i].title == doc->toc[i].title && e.toc[i].level == doc->toc[i].level;
+                doc->toc = std::move(e.toc);
                 if (!same) fill_toc();
-                g.links.clear();   // (the stale tiles stay behind until the new renders replace them)
+                doc->links.clear();   // (the stale tiles stay behind until the new renders replace them)
             } else {
-                g.toc = std::move(e.toc);
+                doc->toc = std::move(e.toc);
                 fill_toc();
             }
-            g.markdown = e.markdown;
-            g.flow = e.reflowable;
-            g.flow_w = e.flow_w;
-            if (g.flow) {   // a column of text: continuous and upright, the page layout chosen kept for the next PDF
-                if (g.mode != MODE_CONTINUOUS && g.mode_before_flow < 0) g.mode_before_flow = g.mode;
-                g.mode = MODE_CONTINUOUS;
-                g.rot = 0;
+            doc->markdown = e.markdown;
+            doc->flow = e.reflowable;
+            doc->flow_w = e.flow_w;
+            if (doc->flow) {   // a column of text: continuous and upright, the page layout chosen kept for the next PDF
+                if (doc->mode != MODE_CONTINUOUS && doc->mode_before_flow < 0) doc->mode_before_flow = doc->mode;
+                doc->mode = MODE_CONTINUOUS;
+                doc->rot = 0;
             }
             // a reload: at the page it was on (a Single Page layout lays that page out alone)
-            g.current = reload ? std::max(0, std::min(g.restore_at.page, g.pages - 1)) : 0;
-            g.sx = g.sy = 0;
-            set_status(0, g.source.empty() ? "" : g.comp_status);
-            trace("opened %d pages %s", g.pages, g.format.c_str());
-            for (size_t i = 0; g.trace && i < g.toc.size(); i++)   // the outline: where each entry goes, in points
-                trace("tocentry %zu %d %d %g %s", i, g.toc[i].level, g.toc[i].page + 1, g.toc[i].y, g.toc[i].title.c_str());
+            doc->current = reload ? std::max(0, std::min(doc->restore_at.page, doc->pages - 1)) : 0;
+            doc->sx = doc->sy = 0;
+            set_status(0, doc->source.empty() ? "" : doc->comp_status);
+            trace("opened %d pages %s", doc->pages, doc->format.c_str());
+            for (size_t i = 0; g.trace && i < doc->toc.size(); i++)   // the outline: where each entry goes, in points
+                trace("tocentry %zu %d %d %g %s", i, doc->toc[i].level, doc->toc[i].page + 1, doc->toc[i].y, doc->toc[i].title.c_str());
             update_title();
             {
                 Anchor none;
                 relayout(none);
-                scroll_to((g.lay.width - g.vw) / 2, 0);   // a page wider than the view: its middle (mupdf centres it)
+                scroll_to((doc->lay.width - g.vw) / 2, 0);   // a page wider than the view: its middle (mupdf centres it)
             }
-            if (g.flow) trace("flow %g", g.flow_w);   // laid out to the view: this many points wide
-            if (!g.watch && g.source.empty()) watch_file();   // (a compiler's PDF: opened again when it says so)
-            if (g.restore) {
-                g.restore = false;
-                std::string anchor = g.restore_anchor;
-                g.restore_anchor.clear();
+            if (doc->flow) trace("flow %g", doc->flow_w);   // laid out to the view: this many points wide
+            if (!doc->watch && doc->source.empty()) watch_file();   // (a compiler's PDF: opened again when it says so)
+            if (doc->restore) {
+                doc->restore = false;
+                std::string anchor = doc->restore_anchor;
+                doc->restore_anchor.clear();
                 int entry = -1;
-                for (size_t i = 0; !anchor.empty() && i < g.toc.size(); i++)
-                    if (md::slug(g.toc[i].title) == anchor) { entry = (int)i; break; }
+                for (size_t i = 0; !anchor.empty() && i < doc->toc.size(); i++)
+                    if (md::slug(doc->toc[i].title) == anchor) { entry = (int)i; break; }
                 if (entry >= 0) {
-                    g.toc_at = entry;
-                    go_page(g.toc[(size_t)entry].page, g.toc[(size_t)entry].y, false);
-                } else if (g.restore_at.sy >= 0) scroll_to(g.restore_at.sx, g.restore_at.sy);
-                else if (g.restore_at.page > 0) go_page(g.restore_at.page, 0, false);
-                trace("restored %d,%d page %d", g.sx, g.sy, g.current + 1);
+                    doc->toc_at = entry;
+                    go_page(doc->toc[(size_t)entry].page, doc->toc[(size_t)entry].y, false);
+                } else if (doc->restore_at.sy >= 0) scroll_to(doc->restore_at.sx, doc->restore_at.sy);
+                else if (doc->restore_at.page > 0) go_page(doc->restore_at.page, 0, false);
+                trace("restored %d,%d page %d", doc->sx, doc->sy, doc->current + 1);
             }
-            if (reload && !g.search.needle.empty()) {   // the hits found again, the view left where it is
-                start_search(g.search.needle);
-                g.search.shown_first = true;
+            if (reload && !doc->search.needle.empty()) {   // the hits found again, the view left where it is
+                start_search(doc->search.needle);
+                doc->search.shown_first = true;
             }
             break;
         case Event::FAILED: {
-            if (g.reload) {   // the file caught half written, or broken now: the pages as they were, tried again
+            if (doc->reload) {   // the file caught half written, or broken now: the pages as they were, tried again
                 trace("reload failed %s", e.error.c_str());
-                if (++g.reload_tries <= RELOAD_TRIES) SetTimer(g.wnd, TIMER_RELOAD, RELOAD_RETRY, nullptr);
+                if (++doc->reload_tries <= RELOAD_TRIES) SetTimer(g.wnd, TIMER_RELOAD, RELOAD_RETRY, nullptr);
                 else {
-                    g.reload = false;   // (relaying stays: the next write opens it again)
-                    g.reload_tries = 0;
+                    doc->reload = false;   // (relaying stays: the next write opens it again)
+                    doc->reload_tries = 0;
                     set_status(0, "The document could not be read again: " + e.error);
                 }
                 break;
             }
-            g.error = e.error;
+            doc->error = e.error;
             set_status(0, "");
             update_title();
             trace("failed %s", e.error.c_str());
             if (e.password) {   // asked for, as Acrobat does, again after a wrong one; Cancel leaves the window empty
                 std::string pw;
-                if (ask_password(&pw)) open_doc(g.path, pw);
+                if (ask_password(&pw)) open_doc(doc->path, pw);
                 break;
             }
             std::string msg = "There was an error opening this document. " + e.error;
@@ -1231,15 +1246,15 @@ void on_engine()
             break;
         }
         case Event::SIZES:
-            for (size_t i = 0; i < e.sizes.size() && e.first + i < g.sizes.size(); i++) {
-                SizeF& s = g.sizes[e.first + i];
+            for (size_t i = 0; i < e.sizes.size() && e.first + i < doc->sizes.size(); i++) {
+                SizeF& s = doc->sizes[e.first + i];
                 if (s.w != e.sizes[i].w || s.h != e.sizes[i].h) { s = e.sizes[i]; sizes_changed = true; }
             }
             break;
         case Event::RENDERED:
             trace("rendered %d %dx%d of %dx%d at %d%%", e.page + 1, e.tile->w, e.tile->h, e.tile->full_w, e.tile->full_h,
                   (int)lround(e.tile->zoom * 100));
-            g.cache->put(e.tile, g.current, g.zoom);
+            doc->cache->put(e.tile, doc->current, doc->zoom);
             e.tile = nullptr;
             InvalidateRect(g.view, nullptr, FALSE);
             break;
@@ -1250,7 +1265,7 @@ void on_engine()
             for (const Link& l : e.links)   // a page's links: their rectangles in points and where they go
                 trace("linkrect %d %g %g %g %g %s", e.page + 1, l.rect.x0, l.rect.y0, l.rect.x1, l.rect.y1,
                       l.page >= 0 ? ("page " + std::to_string(l.page + 1)).c_str() : l.uri.c_str());
-            g.links[e.page] = std::move(e.links);
+            doc->links[e.page] = std::move(e.links);
             break;
         default:
             break;
@@ -1263,11 +1278,11 @@ void on_engine()
 
 void search_status()
 {
-    auto& s = g.search;
+    auto& s = doc->search;
     char b[128];
     int n = (int)s.hits.size();
     if (s.needle.empty()) b[0] = 0;
-    else if (!s.done && n == 0) snprintf(b, sizeof b, "Searching... page %d of %d", std::min(s.searched + 1, g.pages), g.pages);
+    else if (!s.done && n == 0) snprintf(b, sizeof b, "Searching... page %d of %d", std::min(s.searched + 1, doc->pages), doc->pages);
     else if (!s.done) snprintf(b, sizeof b, "Searching... match %d of %d", s.current + 1, n);
     else if (n == 0) snprintf(b, sizeof b, "No matches were found.");
     else snprintf(b, sizeof b, "Match %d of %d", s.current + 1, n);
@@ -1277,23 +1292,23 @@ void search_status()
 // to hit i: its page, scrolled so its first line is in view (a third down the view when it was not)
 void show_hit(int i)
 {
-    auto& s = g.search;
+    auto& s = doc->search;
     if (i < 0 || i >= (int)s.hits.size()) return;
     s.current = i;
-    const App::Hit& h = s.hits[i];
-    if (!is_continuous(g.mode) && h.page != g.current) go_page(h.page, 0, false);
-    const Box& b = g.lay.page[h.page];
+    const Doc::Hit& h = s.hits[i];
+    if (!is_continuous(doc->mode) && h.page != doc->current) go_page(h.page, 0, false);
+    const Box& b = doc->lay.page[h.page];
     if (!b.empty() && !h.rects.empty()) {
         RECT r = hit_rect(h.page, h.rects[0], b.x, b.y);   // in the plane
-        int x = g.sx, y = g.sy;
-        if (r.top < g.sy || r.bottom > g.sy + g.vh) y = r.top - g.vh / 3;
-        if (r.left < g.sx || r.right > g.sx + g.vw) x = r.left - g.vw / 3;
-        if (is_continuous(g.mode)) {
-            g.sx = x;
-            g.sy = y;
+        int x = doc->sx, y = doc->sy;
+        if (r.top < doc->sy || r.bottom > doc->sy + g.vh) y = r.top - g.vh / 3;
+        if (r.left < doc->sx || r.right > doc->sx + g.vw) x = r.left - g.vw / 3;
+        if (is_continuous(doc->mode)) {
+            doc->sx = x;
+            doc->sy = y;
             clamp_scroll();
             update_scrollbars();
-            g.current = h.page;   // the hit's page, even when the next shows more of itself
+            doc->current = h.page;   // the hit's page, even when the next shows more of itself
             update_page_box();
             request();
             InvalidateRect(g.view, nullptr, FALSE);
@@ -1306,14 +1321,14 @@ void show_hit(int i)
 
 void start_search(const std::string& needle)
 {
-    auto& s = g.search;
+    auto& s = doc->search;
     s.needle = needle;
     s.hits.clear();
     s.current = -1;
     s.searched = 0;
     s.shown_first = false;
-    s.done = needle.empty() || !g.opened;
-    if (g.opened) s.id = g.eng->search(needle, g.current);
+    s.done = needle.empty() || !doc->opened;
+    if (doc->opened) s.id = doc->eng->search(needle, doc->current);
     trace("search %s", needle.c_str());
     search_status();
     InvalidateRect(g.view, nullptr, FALSE);
@@ -1341,7 +1356,7 @@ void find(int dir)
 {
     std::string text = find_text();
     if (text.empty()) { focus_find(); return; }
-    auto& s = g.search;
+    auto& s = doc->search;
     if (text != s.needle) { start_search(text); return; }
     int n = (int)s.hits.size();
     if (n == 0) {
@@ -1354,7 +1369,7 @@ void find(int dir)
 // a page's hits from the engine: in page order among the others; the first to come (the first after the current page) shown
 void take_hits(const Event& e)
 {
-    auto& s = g.search;
+    auto& s = doc->search;
     if (e.search != s.id) return;
     s.searched = e.searched;
     if (e.kind == Event::SEARCH_DONE) {
@@ -1363,18 +1378,18 @@ void take_hits(const Event& e)
         search_status();
         return;
     }
-    std::vector<App::Hit> add;
+    std::vector<Doc::Hit> add;
     for (size_t i = 0; i < e.hits.size(); i++) {
         int k = i < e.hit_of.size() ? e.hit_of[i] : 0;
         if (add.empty() || add.back().index != k) {
-            App::Hit h;
+            Doc::Hit h;
             h.page = e.page;
             h.index = k;
             add.push_back(h);
         }
         add.back().rects.push_back(e.hits[i]);
     }
-    auto at = std::lower_bound(s.hits.begin(), s.hits.end(), e.page, [](const App::Hit& h, int p) { return h.page < p; });
+    auto at = std::lower_bound(s.hits.begin(), s.hits.end(), e.page, [](const Doc::Hit& h, int p) { return h.page < p; });
     int pos = (int)(at - s.hits.begin());
     s.hits.insert(at, add.begin(), add.end());
     if (s.current >= pos) s.current += (int)add.size();
@@ -1412,12 +1427,12 @@ INT_PTR CALLBACK password_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_INITDIALOG: {
-        std::string t = "'" + base_of(g.path) + "' is protected. Please enter a Document Open Password.";
+        std::string t = "'" + base_of(doc->path) + "' is protected. Please enter a Document Open Password.";
         SetDlgItemTextW(dlg, IDC_PASSWORD_TEXT, WS(t));
-        SetDlgItemTextW(dlg, IDC_PASSWORD_NOTE, g.password_tried ? L"The password is not right. Please try again." : L"");
+        SetDlgItemTextW(dlg, IDC_PASSWORD_NOTE, doc->password_tried ? L"The password is not right. Please try again." : L"");
         SetWindowLongPtrW(dlg, DWLP_USER, lp);
         SetFocus(GetDlgItem(dlg, IDC_PASSWORD));
-        trace("password asked%s", g.password_tried ? " again" : "");
+        trace("password asked%s", doc->password_tried ? " again" : "");
         return FALSE;
     }
     case WM_COMMAND:
@@ -1442,9 +1457,9 @@ INT_PTR CALLBACK goto_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
     switch (msg) {
     case WM_INITDIALOG: {
         char b[32];
-        snprintf(b, sizeof b, "%d", g.current + 1);
+        snprintf(b, sizeof b, "%d", doc->current + 1);
         SetDlgItemTextW(dlg, IDC_GOTO_PAGE, WS(b));
-        snprintf(b, sizeof b, "of %d", g.pages);
+        snprintf(b, sizeof b, "of %d", doc->pages);
         SetDlgItemTextW(dlg, IDC_GOTO_OF, WS(b));
         SendDlgItemMessageW(dlg, IDC_GOTO_PAGE, EM_SETSEL, 0, -1);
         SetFocus(GetDlgItem(dlg, IDC_GOTO_PAGE));
@@ -1453,7 +1468,7 @@ INT_PTR CALLBACK goto_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
     case WM_COMMAND:
         if (LOWORD(wp) == IDOK) {
             int n = (int)GetDlgItemInt(dlg, IDC_GOTO_PAGE, nullptr, FALSE);
-            if (n < 1 || n > g.pages) {
+            if (n < 1 || n > doc->pages) {
                 char b[96];
                 snprintf(b, sizeof b, "There is no page numbered %d in this document.", n);
                 shell::message_box(dlg, "Go To Page", b, MB_OK | MB_ICONEXCLAMATION);
@@ -1502,56 +1517,56 @@ void update_menu()
     check(CMD_CONTENTS, g.show_toc);
     check(CMD_LARGE_HEADER, g.large_header);
     enable(CMD_LARGE_HEADER, g.header != nullptr);   // (the XP themes have no header)
-    CheckMenuRadioItem(m, CMD_SINGLE, CMD_CONT_FACING, CMD_SINGLE + g.mode, MF_BYCOMMAND);
-    check(CMD_COVER, g.cover);
-    enable(CMD_COVER, is_facing(g.mode) && !g.flow);
-    for (UINT id : { CMD_SINGLE, CMD_CONTINUOUS, CMD_FACING, CMD_CONT_FACING }) enable(id, !g.flow);   // (a column of text)
-    check(CMD_FIT_PAGE, g.zmode == Z_FIT_PAGE);
-    check(CMD_FIT_WIDTH, g.zmode == Z_FIT_WIDTH);
+    CheckMenuRadioItem(m, CMD_SINGLE, CMD_CONT_FACING, CMD_SINGLE + doc->mode, MF_BYCOMMAND);
+    check(CMD_COVER, doc->cover);
+    enable(CMD_COVER, is_facing(doc->mode) && !doc->flow);
+    for (UINT id : { CMD_SINGLE, CMD_CONTINUOUS, CMD_FACING, CMD_CONT_FACING }) enable(id, !doc->flow);   // (a column of text)
+    check(CMD_FIT_PAGE, doc->zmode == Z_FIT_PAGE);
+    check(CMD_FIT_WIDTH, doc->zmode == Z_FIT_WIDTH);
     check(CMD_FULLSCREEN, g.fullscreen);
-    bool d = g.opened;
+    bool d = doc->opened;
     for (UINT id : { CMD_CLOSE, CMD_RELOAD, CMD_PROPERTIES, CMD_FIRST, CMD_LAST, CMD_GOTO, CMD_ZOOM_IN, CMD_ZOOM_OUT, CMD_ACTUAL,
                      CMD_FIT_PAGE, CMD_FIT_WIDTH, CMD_ROT_CW, CMD_ROT_CCW })
         enable(id, d);
-    enable(CMD_LOCATE, d && !g.toc.empty());
-    enable(CMD_ROT_CW, d && !g.flow);
-    enable(CMD_ROT_CCW, d && !g.flow);
+    enable(CMD_LOCATE, d && !doc->toc.empty());
+    enable(CMD_ROT_CW, d && !doc->flow);
+    enable(CMD_ROT_CCW, d && !doc->flow);
     enable(CMD_PREV, d && step_page(-1) >= 0);
     enable(CMD_NEXT, d && step_page(1) >= 0);
-    enable(CMD_BACK, d && !g.back_pages.empty());
-    enable(CMD_FORWARD, d && !g.fwd_pages.empty());
+    enable(CMD_BACK, d && !doc->back_pages.empty());
+    enable(CMD_FORWARD, d && !doc->fwd_pages.empty());
 }
 
 void update_toolbar()
 {
     if (!g.toolbar) return;
     auto en = [](int id, bool on) { SendMessageW(g.toolbar, TB_ENABLEBUTTON, id, MAKELONG(on, 0)); };
-    bool d = g.opened;
+    bool d = doc->opened;
     for (int id : { CMD_ZOOM_IN, CMD_ZOOM_OUT, CMD_ACTUAL, CMD_FIT_PAGE, CMD_FIT_WIDTH }) en(id, d);
     if (bar_drawn()) InvalidateRect(g.toolbar, nullptr, TRUE);   // band_checked
     else {
-        SendMessageW(g.toolbar, TB_CHECKBUTTON, CMD_FIT_PAGE, MAKELONG(g.zmode == Z_FIT_PAGE, 0));
-        SendMessageW(g.toolbar, TB_CHECKBUTTON, CMD_FIT_WIDTH, MAKELONG(g.zmode == Z_FIT_WIDTH, 0));
+        SendMessageW(g.toolbar, TB_CHECKBUTTON, CMD_FIT_PAGE, MAKELONG(doc->zmode == Z_FIT_PAGE, 0));
+        SendMessageW(g.toolbar, TB_CHECKBUTTON, CMD_FIT_WIDTH, MAKELONG(doc->zmode == Z_FIT_WIDTH, 0));
     }
     if (g.status) InvalidateRect(g.status, nullptr, FALSE);   // the page part's arrows, enabled or not
-    if (g.header) shell::lhheader::set_history(d && !g.back_pages.empty(), d && !g.fwd_pages.empty());
+    if (g.header) shell::lhheader::set_history(d && !doc->back_pages.empty(), d && !doc->fwd_pages.empty());
 }
 
 void set_mode(Mode m)
 {
     Anchor a = top_anchor();
-    g.mode = m;
+    doc->mode = m;
     relayout(a);
-    if (!is_continuous(m)) go_page(g.current, 0, false);
+    if (!is_continuous(m)) go_page(doc->current, 0, false);
     trace("layout %d", (int)m);
 }
 
 void rotate(int by)
 {
     Anchor a = top_anchor();
-    g.rot = (g.rot + by + 360) % 360;
+    doc->rot = (doc->rot + by + 360) % 360;
     relayout(a);
-    trace("rotation %d", g.rot);
+    trace("rotation %d", doc->rot);
 }
 
 void locate_toc();
@@ -1560,9 +1575,9 @@ void command(int id)
 {
     switch (id) {
     case CMD_OPEN: open_dialog(); break;
-    case CMD_CLOSE: stop_compile(); close_doc(); g.path.clear(); update_title(); break;
+    case CMD_CLOSE: stop_compile(); close_doc(); doc->path.clear(); update_title(); break;
     case CMD_PROPERTIES:
-        if (g.opened) shell::properties(g.wnd, { g.source.empty() ? g.path : g.source });
+        if (doc->opened) shell::properties(g.wnd, { doc->source.empty() ? doc->path : doc->source });
         break;
     case CMD_EXIT: PostMessageW(g.wnd, WM_CLOSE, 0, 0); break;
     case CMD_RELOAD: reload_doc(); break;
@@ -1582,44 +1597,44 @@ void command(int id)
         trace("contents %s", g.show_toc ? "shown" : "hidden");
         layout_chrome();
         // the keys stay with the pages: the tree takes the focus when it is clicked (or tabbed to), not when it is shown
-        if (!g.show_toc && GetFocus() == g.tree) SetFocus(g.view);
+        if (!g.show_toc && GetFocus() == doc->tree) SetFocus(g.view);
         break;
     case CMD_LOCATE: locate_toc(); break;
-    case CMD_ZOOM_IN: if (g.opened) set_zoom(Z_CUSTOM, zoom_in(g.zoom), centre_anchor()); break;
-    case CMD_ZOOM_OUT: if (g.opened) set_zoom(Z_CUSTOM, zoom_out(g.zoom), centre_anchor()); break;
-    case CMD_ACTUAL: if (g.opened) set_zoom(Z_CUSTOM, 1.0, centre_anchor()); break;
-    case CMD_FIT_PAGE: if (g.opened) { set_zoom(Z_FIT_PAGE, 0, top_anchor()); go_page(g.current, 0, false); } break;
-    case CMD_FIT_WIDTH: if (g.opened) set_zoom(Z_FIT_WIDTH, 0, top_anchor()); break;
+    case CMD_ZOOM_IN: if (doc->opened) set_zoom(Z_CUSTOM, zoom_in(doc->zoom), centre_anchor()); break;
+    case CMD_ZOOM_OUT: if (doc->opened) set_zoom(Z_CUSTOM, zoom_out(doc->zoom), centre_anchor()); break;
+    case CMD_ACTUAL: if (doc->opened) set_zoom(Z_CUSTOM, 1.0, centre_anchor()); break;
+    case CMD_FIT_PAGE: if (doc->opened) { set_zoom(Z_FIT_PAGE, 0, top_anchor()); go_page(doc->current, 0, false); } break;
+    case CMD_FIT_WIDTH: if (doc->opened) set_zoom(Z_FIT_WIDTH, 0, top_anchor()); break;
     case CMD_SINGLE: case CMD_CONTINUOUS: case CMD_FACING: case CMD_CONT_FACING:
-        if (!g.flow) set_mode((Mode)(id - CMD_SINGLE));
+        if (!doc->flow) set_mode((Mode)(id - CMD_SINGLE));
         break;
-    case CMD_COVER: if (!g.flow) { g.cover = !g.cover; set_mode(g.mode); } break;
-    case CMD_ROT_CW: if (g.opened && !g.flow) rotate(90); break;
-    case CMD_ROT_CCW: if (g.opened && !g.flow) rotate(-90); break;
+    case CMD_COVER: if (!doc->flow) { doc->cover = !doc->cover; set_mode(doc->mode); } break;
+    case CMD_ROT_CW: if (doc->opened && !doc->flow) rotate(90); break;
+    case CMD_ROT_CCW: if (doc->opened && !doc->flow) rotate(-90); break;
     case CMD_FULLSCREEN: set_fullscreen(!g.fullscreen); break;
     case CMD_FIRST: go_page(0); break;
-    case CMD_LAST: go_page(g.pages - 1); break;
+    case CMD_LAST: go_page(doc->pages - 1); break;
     case CMD_PREV: next_page(-1); break;
     case CMD_NEXT: next_page(1); break;
     case CMD_GOTO:
-        if (g.opened) {
+        if (doc->opened) {
             int n = (int)DialogBoxParamW(g.res, MAKEINTRESOURCEW(IDD_GOTO), g.wnd, goto_proc, 0);
             if (n > 0) go_page(n - 1);
         }
         break;
     case CMD_BACK:
-        if (!g.back_pages.empty()) {
-            Place p = g.back_pages.back();
-            g.back_pages.pop_back();
-            g.fwd_pages.push_back(here_place(p.path != g.path));
+        if (!doc->back_pages.empty()) {
+            Place p = doc->back_pages.back();
+            doc->back_pages.pop_back();
+            doc->fwd_pages.push_back(here_place(p.path != doc->path));
             go_place(p);
         }
         break;
     case CMD_FORWARD:
-        if (!g.fwd_pages.empty()) {
-            Place p = g.fwd_pages.back();
-            g.fwd_pages.pop_back();
-            g.back_pages.push_back(here_place(p.path != g.path));
+        if (!doc->fwd_pages.empty()) {
+            Place p = doc->fwd_pages.back();
+            doc->fwd_pages.pop_back();
+            doc->back_pages.push_back(here_place(p.path != doc->path));
             go_place(p);
         }
         break;
@@ -1826,7 +1841,7 @@ LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == VK_RETURN && h == g.page_edit) {
             int n = atoi(WuxWindowText(h).c_str());
             SetFocus(g.view);   // (the edit hides: WM_KILLFOCUS)
-            if (n >= 1 && n <= g.pages) go_page(n - 1);
+            if (n >= 1 && n <= doc->pages) go_page(n - 1);
             else update_page_box();
             update_toolbar();
         } else {
@@ -1942,7 +1957,7 @@ void apply_font()
     ncm.cbSize = sizeof ncm;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
     g.font = CreateFontIndirectW(&ncm.lfMessageFont);
-    for (HWND h : { g.tree, g.find_edit })
+    for (HWND h : { doc->tree, g.find_edit })
         if (h) SendMessageW(h, WM_SETFONT, (WPARAM)g.font, TRUE);
     // the status bar the style's status font, as the Explorer's (its page part and the page edit too)
     HFONT sf = CreateFontIndirectW(&ncm.lfStatusFont);
@@ -1956,16 +1971,16 @@ void apply_font()
 // Markdown file out again
 void apply_md_font()
 {
-    if (!g.eng) return;
+    if (!doc->eng) return;
     NONCLIENTMETRICSW ncm = {};
     ncm.cbSize = sizeof ncm;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
     FontFiles f = ui_font_files(WuxUtf8(ncm.lfMessageFont.lfFaceName));
     if (f == g.md_font) return;
     g.md_font = f;
-    g.eng->set_font(f);
+    doc->eng->set_font(f);
     trace("markdown font %s", f.family.empty() ? "(sans-serif)" : f.family.c_str());
-    if (g.markdown && g.opened) reload_doc();
+    if (doc->markdown && doc->opened) reload_doc();
 }
 
 // ---- the status bar's page part ----------------------------------------------------------------------------------------
@@ -1989,7 +2004,7 @@ bool nav_rects(RECT* prev, RECT* text, RECT* next)
 void trace_nav()
 {
     RECT p, t, n;
-    if (!g.trace || !g.opened || !nav_rects(&p, &t, &n)) return;
+    if (!g.trace || !doc->opened || !nav_rects(&p, &t, &n)) return;
     // from the window's top left corner (its X window's, the menu bar under the XP themes included: a script adds where
     // that is on the screen), which a move of the window does not change
     RECT wr;
@@ -2011,7 +2026,7 @@ void draw_nav(const DRAWITEMSTRUCT* di)
     RECT p, t, n;
     if (!nav_rects(&p, &t, &n)) return;
     HDC dc = di->hDC;
-    bool on = g.opened;
+    bool on = doc->opened;
     bool can_prev = on && step_page(-1) >= 0, can_next = on && step_page(1) >= 0;
     if (on) {
         ImageList_Draw(g.glyphs, can_prev ? GL_PREV : GL_PREV_OFF, dc, p.left + (g.nav_pressed < 0), p.top + (g.nav_pressed < 0), ILD_NORMAL);
@@ -2031,7 +2046,7 @@ void draw_nav(const DRAWITEMSTRUCT* di)
 void edit_page_number()
 {
     RECT p, t, n;
-    if (!g.opened || !nav_rects(&p, &t, &n)) return;
+    if (!doc->opened || !nav_rects(&p, &t, &n)) return;
     if (!g.page_edit) {
         g.page_edit = CreateWindowExW(0, L"EDIT", nullptr, WS_CHILD | WS_BORDER | ES_NUMBER | ES_CENTER | ES_AUTOHSCROLL, 0, 0, 10, 10,
                                       g.status, (HMENU)(INT_PTR)ID_PAGE_EDIT, nullptr, nullptr);
@@ -2041,7 +2056,7 @@ void edit_page_number()
     }
     int h = std::min((int)(t.bottom - t.top) - 2, 18), w = std::min((int)(t.right - t.left), 48);
     MoveWindow(g.page_edit, (t.left + t.right - w) / 2, (t.top + t.bottom - h) / 2, w, h, FALSE);
-    SetWindowTextW(g.page_edit, WS(std::to_string(g.current + 1)));
+    SetWindowTextW(g.page_edit, WS(std::to_string(doc->current + 1)));
     ShowWindow(g.page_edit, SW_SHOW);
     SetFocus(g.page_edit);
     SendMessageW(g.page_edit, EM_SETSEL, 0, -1);
@@ -2069,7 +2084,7 @@ LRESULT CALLBACK status_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         }
-        if (g.opened && nav_rects(&p, &t, &n)) {
+        if (doc->opened && nav_rects(&p, &t, &n)) {
             InflateRect(&p, NAV_PAD, NAV_PAD);
             InflateRect(&n, NAV_PAD, NAV_PAD);
             int dir = PtInRect(&p, pt) ? -1 : PtInRect(&n, pt) ? 1 : 0;
@@ -2142,8 +2157,8 @@ bool layout_rect(int i, RECT* out)
     return x + LAYOUT_BTN <= r.right;
 }
 
-bool layout_enabled(int i) { return g.opened && !g.flow && (i < 4 || is_facing(g.mode)); }
-bool layout_checked(int i) { return i < 4 ? (int)g.mode == i : g.cover; }
+bool layout_enabled(int i) { return doc->opened && !doc->flow && (i < 4 || is_facing(doc->mode)); }
+bool layout_checked(int i) { return i < 4 ? (int)doc->mode == i : doc->cover; }
 
 void trace_layout_part()
 {
@@ -2209,15 +2224,15 @@ int layout_hit(POINT pt)
 // the outline into the tree: an item a row, its children under it, expanded when the document says so
 void fill_toc()
 {
-    if (!g.tree) return;
-    SendMessageW(g.tree, WM_SETREDRAW, FALSE, 0);
-    SendMessageW(g.tree, TVM_DELETEITEM, 0, (LPARAM)TVI_ROOT);
+    if (!doc->tree) return;
+    SendMessageW(doc->tree, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(doc->tree, TVM_DELETEITEM, 0, (LPARAM)TVI_ROOT);
     std::vector<HTREEITEM> parents, open;
-    g.toc_items.clear();
-    g.toc_at = -1;
-    g.toc_sel = -2;
-    for (size_t i = 0; i < g.toc.size(); i++) {
-        const TocItem& t = g.toc[i];
+    doc->toc_items.clear();
+    doc->toc_at = -1;
+    doc->toc_sel = -2;
+    for (size_t i = 0; i < doc->toc.size(); i++) {
+        const TocItem& t = doc->toc[i];
         int level = std::min(t.level, (int)parents.size());
         parents.resize(level);
         std::u16string text = W(t.title);
@@ -2227,49 +2242,49 @@ void fill_toc()
         ins.item.mask = TVIF_TEXT | TVIF_PARAM;
         ins.item.pszText = (LPWSTR)text.c_str();
         ins.item.lParam = (LPARAM)i;
-        HTREEITEM h = (HTREEITEM)SendMessageW(g.tree, TVM_INSERTITEMW, 0, (LPARAM)&ins);
+        HTREEITEM h = (HTREEITEM)SendMessageW(doc->tree, TVM_INSERTITEMW, 0, (LPARAM)&ins);
         parents.push_back(h);
-        g.toc_items.push_back(h);
+        doc->toc_items.push_back(h);
         if (t.open) open.push_back(h);
     }
-    for (HTREEITEM h : open) SendMessageW(g.tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)h);   // once the children are in
-    SendMessageW(g.tree, WM_SETREDRAW, TRUE, 0);
-    InvalidateRect(g.tree, nullptr, TRUE);
-    trace("toc %zu", g.toc.size());
+    for (HTREEITEM h : open) SendMessageW(doc->tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)h);   // once the children are in
+    SendMessageW(doc->tree, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(doc->tree, nullptr, TRUE);
+    trace("toc %zu", doc->toc.size());
     trace_toc();
 }
 
 // the trace of the rows on screen: "tocitem INDEX X Y TITLE", the middle of each row's text in root coordinates
 void trace_toc()
 {
-    if (!g.trace || !g.tree || !IsWindowVisible(g.tree)) return;
+    if (!g.trace || !doc->tree || !IsWindowVisible(doc->tree)) return;
     POINT lc = { (g.pane_locate.left + g.pane_locate.right) / 2, (g.pane_locate.top + g.pane_locate.bottom) / 2 };
     ClientToScreen(g.wnd, &lc);
     trace("locatebutton %d %d", (int)lc.x, (int)lc.y);   // its middle, in root coordinates
-    for (HTREEITEM h = (HTREEITEM)SendMessageW(g.tree, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0); h;
-         h = (HTREEITEM)SendMessageW(g.tree, TVM_GETNEXTITEM, TVGN_NEXTVISIBLE, (LPARAM)h)) {
+    for (HTREEITEM h = (HTREEITEM)SendMessageW(doc->tree, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0); h;
+         h = (HTREEITEM)SendMessageW(doc->tree, TVM_GETNEXTITEM, TVGN_NEXTVISIBLE, (LPARAM)h)) {
         RECT r;
         *(HTREEITEM*)&r = h;
-        if (!SendMessageW(g.tree, TVM_GETITEMRECT, TRUE, (LPARAM)&r)) continue;
+        if (!SendMessageW(doc->tree, TVM_GETITEMRECT, TRUE, (LPARAM)&r)) continue;
         TVITEMW it = {};
         it.mask = TVIF_PARAM;
         it.hItem = h;
-        SendMessageW(g.tree, TVM_GETITEMW, 0, (LPARAM)&it);
+        SendMessageW(doc->tree, TVM_GETITEMW, 0, (LPARAM)&it);
         POINT c = { (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
-        ClientToScreen(g.tree, &c);
-        if (it.lParam >= 0 && (size_t)it.lParam < g.toc.size())
-            trace("tocitem %d %d %d %s", (int)it.lParam, (int)c.x, (int)c.y, g.toc[it.lParam].title.c_str());
+        ClientToScreen(doc->tree, &c);
+        if (it.lParam >= 0 && (size_t)it.lParam < doc->toc.size())
+            trace("tocitem %d %d %d %s", (int)it.lParam, (int)c.x, (int)c.y, doc->toc[it.lParam].title.c_str());
     }
 }
 
 // to outline entry i: its page, the crumbs and the pane showing it (not another entry on the same page)
 void go_entry(int i)
 {
-    if (i < 0 || (size_t)i >= g.toc.size() || g.toc[(size_t)i].page < 0) return;
-    g.toc_at = g.toc_chosen = i;
-    g.toc_chosen_sy = -1;
-    go_page(g.toc[(size_t)i].page, g.toc[(size_t)i].y);
-    g.toc_chosen_sy = g.sy;   // (it stays while the view does: follow_toc)
+    if (i < 0 || (size_t)i >= doc->toc.size() || doc->toc[(size_t)i].page < 0) return;
+    doc->toc_at = doc->toc_chosen = i;
+    doc->toc_chosen_sy = -1;
+    go_page(doc->toc[(size_t)i].page, doc->toc[(size_t)i].y);
+    doc->toc_chosen_sy = doc->sy;   // (it stays while the view does: follow_toc)
     update_page_box();    // (go_page did not when the page stayed)
 }
 
@@ -2279,9 +2294,9 @@ void toc_go(HTREEITEM h)
     TVITEMW it = {};
     it.mask = TVIF_PARAM;
     it.hItem = h;
-    if (!SendMessageW(g.tree, TVM_GETITEMW, 0, (LPARAM)&it) || it.lParam < 0 || (size_t)it.lParam >= g.toc.size()) return;
-    trace("toc go %s page %d y %g", g.toc[it.lParam].title.c_str(), g.toc[it.lParam].page + 1, g.toc[it.lParam].y);
-    g.toc_sel = (int)it.lParam;   // (the row is selected already)
+    if (!SendMessageW(doc->tree, TVM_GETITEMW, 0, (LPARAM)&it) || it.lParam < 0 || (size_t)it.lParam >= doc->toc.size()) return;
+    trace("toc go %s page %d y %g", doc->toc[it.lParam].title.c_str(), doc->toc[it.lParam].page + 1, doc->toc[it.lParam].y);
+    doc->toc_sel = (int)it.lParam;   // (the row is selected already)
     go_entry((int)it.lParam);
 }
 
@@ -2328,14 +2343,14 @@ int toc_entry_at(int p)
 {
     // a Markdown file is one tall page: of the headings on the page shown, those above a point a quarter down the view
     float top = 1e30f;
-    if (g.markdown && p == g.current && p >= 0 && (size_t)p < g.lay.page.size() && !g.lay.page[p].empty() && g.rot == 0) {
+    if (doc->markdown && p == doc->current && p >= 0 && (size_t)p < doc->lay.page.size() && !doc->lay.page[p].empty() && doc->rot == 0) {
         float x;
-        px_to_page(0, g.sy + g.vh / 4 - g.lay.page[p].y, g.sizes[p], g.rot, g.zoom, &x, &top);
-        if (g.sy <= g.lay.page[p].y) top = -1;   // the page's top in view: the first heading
+        px_to_page(0, doc->sy + g.vh / 4 - doc->lay.page[p].y, doc->sizes[p], doc->rot, doc->zoom, &x, &top);
+        if (doc->sy <= doc->lay.page[p].y) top = -1;   // the page's top in view: the first heading
     }
     int at = -1;
-    for (size_t i = 0; i < g.toc.size(); i++)
-        if (g.toc[i].page >= 0 && (g.toc[i].page < p || (g.toc[i].page == p && (g.toc[i].y <= top || at < 0)))) at = (int)i;
+    for (size_t i = 0; i < doc->toc.size(); i++)
+        if (doc->toc[i].page >= 0 && (doc->toc[i].page < p || (doc->toc[i].page == p && (doc->toc[i].y <= top || at < 0)))) at = (int)i;
     return at;
 }
 
@@ -2343,8 +2358,8 @@ int toc_entry_at(int p)
 std::vector<int> toc_chain(int i)
 {
     std::vector<int> out;
-    for (int j = i, level = i >= 0 ? g.toc[i].level + 1 : 0; j >= 0 && level > 0; j--)
-        if (g.toc[j].level < level) { out.insert(out.begin(), j); level = g.toc[j].level; }
+    for (int j = i, level = i >= 0 ? doc->toc[i].level + 1 : 0; j >= 0 && level > 0; j--)
+        if (doc->toc[j].level < level) { out.insert(out.begin(), j); level = doc->toc[j].level; }
     return out;
 }
 
@@ -2352,24 +2367,24 @@ std::vector<int> toc_chain(int i)
 std::vector<int> toc_siblings(int parent)
 {
     std::vector<int> out;
-    int level = parent >= 0 ? g.toc[parent].level + 1 : 0;
-    for (size_t j = parent + 1; j < g.toc.size(); j++) {
-        if (g.toc[j].level < level) break;
-        if (g.toc[j].level == level) out.push_back((int)j);
+    int level = parent >= 0 ? doc->toc[parent].level + 1 : 0;
+    for (size_t j = parent + 1; j < doc->toc.size(); j++) {
+        if (doc->toc[j].level < level) break;
+        if (doc->toc[j].level == level) out.push_back((int)j);
     }
     return out;
 }
 
 int toc_parent(int i)
 {
-    for (int j = i - 1; j >= 0; j--) if (g.toc[j].level < g.toc[i].level) return j;
+    for (int j = i - 1; j >= 0; j--) if (doc->toc[j].level < doc->toc[i].level) return j;
     return -1;
 }
 
 std::string leaf_text()
 {
     char b[64];
-    snprintf(b, sizeof b, "Page %d of %d", g.current + 1, g.pages);
+    snprintf(b, sizeof b, "Page %d of %d", doc->current + 1, doc->pages);
     return b;
 }
 
@@ -2377,10 +2392,10 @@ std::string leaf_text()
 // nearest ancestor on a visible row)
 int toc_visible(int i)
 {
-    if (!g.tree || i < 0 || (size_t)i >= g.toc_items.size()) return i;
+    if (!doc->tree || i < 0 || (size_t)i >= doc->toc_items.size()) return i;
     for (int a : toc_chain(i)) {
         if (a == i) break;
-        UINT st = (UINT)SendMessageW(g.tree, TVM_GETITEMSTATE, (WPARAM)g.toc_items[(size_t)a], TVIS_EXPANDED);
+        UINT st = (UINT)SendMessageW(doc->tree, TVM_GETITEMSTATE, (WPARAM)doc->toc_items[(size_t)a], TVIS_EXPANDED);
         if (!(st & TVIS_EXPANDED)) return a;
     }
     return i;
@@ -2390,9 +2405,9 @@ int toc_visible(int i)
 // branches above it, so only a row on view is given to it (toc_visible)
 void toc_select(int i)
 {
-    if (!g.tree) return;
-    bool row = i >= 0 && (size_t)i < g.toc_items.size();
-    SendMessageW(g.tree, TVM_SELECTITEM, TVGN_CARET, row ? (LPARAM)g.toc_items[(size_t)i] : 0);
+    if (!doc->tree) return;
+    bool row = i >= 0 && (size_t)i < doc->toc_items.size();
+    SendMessageW(doc->tree, TVM_SELECTITEM, TVGN_CARET, row ? (LPARAM)doc->toc_items[(size_t)i] : 0);
 }
 
 void update_locate();
@@ -2405,20 +2420,20 @@ void update_locate();
 // that start on the same page of a paged document while the page does.
 void follow_toc()
 {
-    int at = g.opened ? toc_entry_at(g.current) : -1;
-    int chosen = g.toc_chosen;
-    if (chosen >= 0 && (size_t)chosen < g.toc.size() && at >= 0 &&
-        (g.toc_chosen_sy < 0 || g.sy == g.toc_chosen_sy || (!g.markdown && g.toc[(size_t)chosen].page == g.toc[(size_t)at].page)))
+    int at = doc->opened ? toc_entry_at(doc->current) : -1;
+    int chosen = doc->toc_chosen;
+    if (chosen >= 0 && (size_t)chosen < doc->toc.size() && at >= 0 &&
+        (doc->toc_chosen_sy < 0 || doc->sy == doc->toc_chosen_sy || (!doc->markdown && doc->toc[(size_t)chosen].page == doc->toc[(size_t)at].page)))
         at = chosen;
-    else g.toc_chosen = -1;
-    g.toc_at = at;
+    else doc->toc_chosen = -1;
+    doc->toc_at = at;
     int shown = toc_visible(at);
-    if (shown == g.toc_sel) return;
-    g.toc_sel = shown;
+    if (shown == doc->toc_sel) return;
+    doc->toc_sel = shown;
     toc_select(shown);
-    if (g.tree && shown >= 0) {
-        if (shown == at) trace("toc follows %d %s", at, g.toc[(size_t)at].title.c_str());
-        else trace("toc follows %d %s (shown %d %s)", at, g.toc[(size_t)at].title.c_str(), shown, g.toc[(size_t)shown].title.c_str());
+    if (doc->tree && shown >= 0) {
+        if (shown == at) trace("toc follows %d %s", at, doc->toc[(size_t)at].title.c_str());
+        else trace("toc follows %d %s (shown %d %s)", at, doc->toc[(size_t)at].title.c_str(), shown, doc->toc[(size_t)shown].title.c_str());
     }
     update_locate();
 }
@@ -2427,21 +2442,21 @@ void follow_toc()
 // opened and that entry selected; the pane shown first when it was not
 void locate_toc()
 {
-    if (!g.opened || !g.tree) return;
+    if (!doc->opened || !doc->tree) return;
     if (!g.show_toc) { g.show_toc = true; layout_chrome(); }
-    int at = g.toc_at;
-    if (at < 0 || (size_t)at >= g.toc_items.size()) return;
+    int at = doc->toc_at;
+    if (at < 0 || (size_t)at >= doc->toc_items.size()) return;
     for (int a : toc_chain(at))
-        if (a != at) SendMessageW(g.tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)g.toc_items[(size_t)a]);
-    g.toc_sel = at;
+        if (a != at) SendMessageW(doc->tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)doc->toc_items[(size_t)a]);
+    doc->toc_sel = at;
     toc_select(at);
-    trace("toc located %d %s", at, g.toc[(size_t)at].title.c_str());
+    trace("toc located %d %s", at, doc->toc[(size_t)at].title.c_str());
     trace_toc();
     update_locate();
 }
 
 // there is somewhere to locate: the entry the view is in is not the row selected (a branch above it collapsed)
-bool locate_enabled() { return g.opened && g.toc_at >= 0 && g.toc_sel != g.toc_at; }
+bool locate_enabled() { return doc->opened && doc->toc_at >= 0 && doc->toc_sel != doc->toc_at; }
 
 void update_locate()
 {
@@ -2454,29 +2469,29 @@ void update_locate()
 void update_header()
 {
     if (!g.header) return;
-    if (!g.opened) {
+    if (!doc->opened) {
         if (!g.crumbs_for.empty()) { g.crumbs_for.clear(); shell::lhheader::set_crumbs({}); }
         return;
     }
     std::string name = doc_name();
-    int at = g.toc_at;
-    std::string key = g.path + "\n" + std::to_string(at);
-    shell::lhheader::set_address(std::to_string(g.current + 1));
+    int at = doc->toc_at;
+    std::string key = doc->path + "\n" + std::to_string(at);
+    shell::lhheader::set_address(std::to_string(doc->current + 1));
     if (key == g.crumbs_for) {
         shell::lhheader::set_leaf(leaf_text());
     } else {
         g.crumbs_for = key;
         std::vector<shell::lhheader::Crumb> crumbs;
-        shell::lhheader::Crumb doc;
-        doc.text = name;
-        doc.key = "doc";
-        doc.icon = "pdf";
-        doc.dropdown = !g.toc.empty();
-        doc.tip = g.toc.empty() ? "" : "Contents";
-        crumbs.push_back(doc);
+        shell::lhheader::Crumb file;
+        file.text = name;
+        file.key = "doc";
+        file.icon = "pdf";
+        file.dropdown = !doc->toc.empty();
+        file.tip = doc->toc.empty() ? "" : "Contents";
+        crumbs.push_back(file);
         for (int i : toc_chain(at)) {
             shell::lhheader::Crumb c;
-            c.text = g.toc[(size_t)i].title;
+            c.text = doc->toc[(size_t)i].title;
             c.key = "toc:" + std::to_string(i);
             c.tip = "Entries next to " + c.text;
             crumbs.push_back(c);
@@ -2491,14 +2506,14 @@ void update_header()
         for (const auto& c : crumbs) shown += (shown.empty() ? "" : " > ") + c.text;
         trace("crumbs %s", shown.c_str());
     }
-    shell::lhheader::set_title(g.title.empty() ? name : g.title);
+    shell::lhheader::set_title(doc->title.empty() ? name : doc->title);
 }
 
 // a crumb's drop-down: the entries beside it (the document's crumb: the top level), the one on the path bold; children:
 // the entries under it (vision's header_crumb_menu = children)
 std::vector<shell::lhheader::Entry> header_entries(int i, bool children)
 {
-    std::vector<int> chain = toc_chain(g.toc_at);
+    std::vector<int> chain = toc_chain(doc->toc_at);
     // crumb 0 the document, 1..chain.size() the outline's entries
     int entry = i >= 1 && (size_t)i <= chain.size() ? chain[(size_t)i - 1] : -1;
     int parent = children ? entry : entry >= 0 ? toc_parent(entry) : -1;
@@ -2508,7 +2523,7 @@ std::vector<shell::lhheader::Entry> header_entries(int i, bool children)
     std::vector<shell::lhheader::Entry> out;
     for (int j : list) {
         shell::lhheader::Entry e;
-        e.text = g.toc[(size_t)j].title;
+        e.text = doc->toc[(size_t)j].title;
         e.key = "toc:" + std::to_string(j);
         e.bold = j == bold;
         out.push_back(e);
@@ -2528,14 +2543,14 @@ void header_go(const std::string& key)
 // the history's drop-down (the Explorer's: the places, the nearest first): the pages Back or Forward would go to
 void header_history(bool back, int x, int y)
 {
-    std::vector<Place>& from = back ? g.back_pages : g.fwd_pages;
+    std::vector<Place>& from = back ? doc->back_pages : doc->fwd_pages;
     HMENU m = CreatePopupMenu();
     int n = 0;
     for (int k = (int)from.size() - 1; k >= 0 && n < 12; k--, n++) {
         const Place& pl = from[(size_t)k];
-        int p = pl.page, at = pl.path == g.path ? toc_entry_at(p) : -1;
-        std::string t = pl.path != g.path ? base_of(pl.path)
-                                          : "Page " + std::to_string(p + 1) + (at >= 0 ? " - " + g.toc[(size_t)at].title : "");
+        int p = pl.page, at = pl.path == doc->path ? toc_entry_at(p) : -1;
+        std::string t = pl.path != doc->path ? base_of(pl.path)
+                                          : "Page " + std::to_string(p + 1) + (at >= 0 ? " - " + doc->toc[(size_t)at].title : "");
         AppendMenuW(m, MF_STRING, (UINT)n + 1, WS(t));
     }
     int cmd = n ? TrackPopupMenu(m, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, x, y, 0, g.wnd, nullptr) : 0;
@@ -2570,7 +2585,7 @@ void sync_header()
         cb.entries = header_entries;
         cb.address = [](const std::string& text) {
             int n = atoi(text.c_str());
-            if (n >= 1 && n <= g.pages) go_page(n - 1);
+            if (n >= 1 && n <= doc->pages) go_page(n - 1);
             update_toolbar();
         };
         cb.command = [](int id) { command(id == shell::lhheader::TRAVEL_BACK ? CMD_BACK : CMD_FORWARD); };
@@ -2688,13 +2703,13 @@ void layout_chrome()
     }
     int left = 0;
     bool pane = g.show_toc && !g.fullscreen;
-    ShowWindow(g.tree, pane ? SW_SHOW : SW_HIDE);
+    ShowWindow(doc->tree, pane ? SW_SHOW : SW_HIDE);
     if (pane) {
         int w = std::max(PANE_MIN, std::min(g.toc_w, (int)rc.right - PANE_MIN));
         g.pane = { 0, top, w, bottom };
         g.pane_close = { w - 4 - 16, top + (PANE_TITLE - 14) / 2, w - 4, top + (PANE_TITLE - 14) / 2 + 14 };
         g.pane_locate = { g.pane_close.left - 4 - 18, top + (PANE_TITLE - 18) / 2, g.pane_close.left - 4, top + (PANE_TITLE - 18) / 2 + 18 };
-        MoveWindow(g.tree, 0, top + PANE_TITLE, w, std::max(1, bottom - top - PANE_TITLE), TRUE);
+        MoveWindow(doc->tree, 0, top + PANE_TITLE, w, std::max(1, bottom - top - PANE_TITLE), TRUE);
         left = w + SPLITTER;
     } else g.pane = g.pane_close = g.pane_locate = {};
     InvalidateRect(g.wnd, nullptr, TRUE);
@@ -2711,11 +2726,11 @@ const Link* link_at(int vx, int vy)
 {
     Anchor a = anchor_at(vx, vy);
     if (a.page < 0 || a.fx < 0 || a.fx > 1 || a.fy < 0 || a.fy > 1) return nullptr;
-    auto it = g.links.find(a.page);
-    if (it == g.links.end()) return nullptr;
-    const Box& b = g.lay.page[a.page];
+    auto it = doc->links.find(a.page);
+    if (it == doc->links.end()) return nullptr;
+    const Box& b = doc->lay.page[a.page];
     float x, y;
-    px_to_page(a.fx * b.w, a.fy * b.h, g.sizes[a.page], g.rot, g.zoom, &x, &y);
+    px_to_page(a.fx * b.w, a.fy * b.h, doc->sizes[a.page], doc->rot, doc->zoom, &x, &y);
     for (const Link& l : it->second)
         if (x >= l.rect.x0 && x <= l.rect.x1 && y >= l.rect.y0 && y <= l.rect.y1) return &l;
     return nullptr;
@@ -2743,8 +2758,8 @@ std::string local_target(const std::string& uri, std::string* fragment)
     }
     if (path.empty()) return "";
     if (path[0] != '/') {
-        size_t slash = g.path.rfind('/');
-        path = (slash == std::string::npos ? std::string(".") : g.path.substr(0, slash)) + "/" + path;
+        size_t slash = doc->path.rfind('/');
+        path = (slash == std::string::npos ? std::string(".") : doc->path.substr(0, slash)) + "/" + path;
     }
     return path;
 }
@@ -2759,8 +2774,8 @@ void follow(const Link& l)
         // another Markdown file in this window, Back returning here (a README's links to its docs); any other file
         // to its program
         if (S_ISREG(st.st_mode) && md::is_markdown(target)) {
-            g.back_pages.push_back(here_place(true));
-            g.fwd_pages.clear();
+            doc->back_pages.push_back(here_place(true));
+            doc->fwd_pages.clear();
             Place p;
             p.path = target;
             open_place(p, fragment);
@@ -2794,7 +2809,7 @@ double autoscroll_speed(int d)
     return 0;
 }
 
-bool autoscroll_across() { return !g.lay.flow && g.lay.width > g.vw; }
+bool autoscroll_across() { return !doc->lay.flow && doc->lay.width > g.vw; }
 
 // The origin mark, where the button went down, over the pages while the mode is on: IE's and Firefox's round grey mark with
 // its arrow heads, after XP's reader-mode origin (user32 draws one at the click). The bitmap is not ours to copy, so it is
@@ -2852,7 +2867,7 @@ void autoscroll_end(bool release)
     if (release && GetCapture() == g.view) ReleaseCapture();
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW));
     update_toolbar();
-    trace("autoscroll off %d,%d", g.sx, g.sy);
+    trace("autoscroll off %d,%d", doc->sx, doc->sy);
 }
 
 void autoscroll_stop() { autoscroll_end(true); }
@@ -2869,7 +2884,7 @@ void autoscroll_start(POINT at)
     SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_SIZEALL));
     RECT m = autoscroll_mark_rect();
     InvalidateRect(g.view, &m, FALSE);
-    trace("autoscroll on %d,%d", g.sx, g.sy);
+    trace("autoscroll on %d,%d", doc->sx, doc->sy);
 }
 
 // the pointer at p (in the view): where the mode steers to; a move of more than 3 px makes the button's release end it
@@ -2894,9 +2909,9 @@ void autoscroll_step(POINT screen)
     int dx = (int)g.auto_rx, dy = (int)g.auto_ry;
     g.auto_rx -= dx;
     g.auto_ry -= dy;
-    int sx = g.sx, sy = g.sy;
-    if (dx || dy) scroll_to(g.sx + dx, g.sy + dy);
-    trace("autoscroll step %u %d,%d %d,%d", (unsigned)now, g.sx - sx, g.sy - sy, g.sx, g.sy);
+    int sx = doc->sx, sy = doc->sy;
+    if (dx || dy) scroll_to(doc->sx + dx, doc->sy + dy);
+    trace("autoscroll step %u %d,%d %d,%d", (unsigned)now, doc->sx - sx, doc->sy - sy, doc->sx, doc->sy);
 }
 
 // mupdf's keys (its viewer's, mupdf-gl and mupdf-x11 alike), which mupf takes as they are where they do not clash with
@@ -2915,22 +2930,22 @@ bool char_key(WCHAR c)
     case ',': page_key(-1); break;
     case '.': page_key(1); break;
     case '<': case '>':
-        if (g.lay.flow) for (int i = 0; i < 10; i++) scroll_screen(c == '<' ? -1 : 1);
-        else if (g.opened) go_page(std::max(0, std::min(g.pages - 1, g.current + (c == '<' ? -10 : 10))), 0, false);
+        if (doc->lay.flow) for (int i = 0; i < 10; i++) scroll_screen(c == '<' ? -1 : 1);
+        else if (doc->opened) go_page(std::max(0, std::min(doc->pages - 1, doc->current + (c == '<' ? -10 : 10))), 0, false);
         break;
     case 'W': command(CMD_FIT_WIDTH); break;
     case 'Z': command(CMD_FIT_PAGE); break;
     case 'H':
-        if (g.opened) { set_zoom(Z_FIT_HEIGHT, 0, top_anchor()); go_page(g.current, 0, false); }
+        if (doc->opened) { set_zoom(Z_FIT_HEIGHT, 0, top_anchor()); go_page(doc->current, 0, false); }
         break;
     case '+': command(CMD_ZOOM_IN); break;
     case '-': command(CMD_ZOOM_OUT); break;
     case 'j': scroll_lines(LINE); break;
     case 'k': scroll_lines(-LINE); break;
-    case 'h': scroll_to(g.sx - LINE, g.sy); break;
-    case 'l': scroll_to(g.sx + LINE, g.sy); break;
+    case 'h': scroll_to(doc->sx - LINE, doc->sy); break;
+    case 'l': scroll_to(doc->sx + LINE, doc->sy); break;
     case 'g':
-        if (count > 0 && g.opened) go_page(std::min(count, g.pages) - 1);
+        if (count > 0 && doc->opened) go_page(std::min(count, doc->pages) - 1);
         else go_end(-1);
         break;
     case 'G': go_end(1); break;
@@ -2990,7 +3005,7 @@ LRESULT CALLBACK view_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         si.cbSize = sizeof si;
         si.fMask = SIF_ALL;
         GetScrollInfo(hwnd, v ? SB_VERT : SB_HORZ, &si);
-        int pos = v ? g.sy : g.sx, page = v ? g.vh : g.vw;
+        int pos = v ? doc->sy : doc->sx, page = v ? g.vh : g.vw;
         switch (LOWORD(wp)) {
         case SB_LINEUP: pos -= LINE; break;
         case SB_LINEDOWN: pos += LINE; break;
@@ -3001,8 +3016,8 @@ LRESULT CALLBACK view_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case SB_BOTTOM: pos = 1 << 30; break;
         default: return 0;
         }
-        if (v) scroll_to(g.sx, pos);
-        else scroll_to(pos, g.sy);
+        if (v) scroll_to(doc->sx, pos);
+        else scroll_to(pos, doc->sy);
         return 0;
     }
     case WM_MOUSEWHEEL: {
@@ -3019,8 +3034,8 @@ LRESULT CALLBACK view_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             bool up = g.wheel > 0;
             g.wheel += up ? -WHEEL_DELTA : WHEEL_DELTA;
             if (LOWORD(wp) & MK_CONTROL) {
-                if (g.opened) set_zoom(Z_CUSTOM, up ? zoom_in(g.zoom) : zoom_out(g.zoom), anchor_at(p.x, p.y));
-            } else if (LOWORD(wp) & MK_SHIFT) scroll_to(g.sx + (up ? -1 : 1) * (int)std::min(chars, 100u) * LINE, g.sy);
+                if (doc->opened) set_zoom(Z_CUSTOM, up ? zoom_in(doc->zoom) : zoom_out(doc->zoom), anchor_at(p.x, p.y));
+            } else if (LOWORD(wp) & MK_SHIFT) scroll_to(doc->sx + (up ? -1 : 1) * (int)std::min(chars, 100u) * LINE, doc->sy);
             else if (lines == WHEEL_PAGESCROLL) scroll_screen(up ? -1 : 1);
             else scroll_lines((up ? -1 : 1) * (int)std::min(lines, 100u) * LINE);
         }
@@ -3028,7 +3043,7 @@ LRESULT CALLBACK view_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_MOUSEHWHEEL:
-        scroll_to(g.sx + ((short)HIWORD(wp) > 0 ? 3 : -3) * LINE, g.sy);
+        scroll_to(doc->sx + ((short)HIWORD(wp) > 0 ? 3 : -3) * LINE, doc->sy);
         return 0;
     case WM_LBUTTONDOWN:
         SetFocus(hwnd);
@@ -3036,8 +3051,8 @@ LRESULT CALLBACK view_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g.panning = true;
         g.pan_moved = false;
         g.pan_at = { (short)LOWORD(lp), (short)HIWORD(lp) };
-        g.pan_sx = g.sx;
-        g.pan_sy = g.sy;
+        g.pan_sx = doc->sx;
+        g.pan_sy = doc->sy;
         SetCapture(hwnd);
         return 0;
     case WM_MOUSEMOVE:
@@ -3076,13 +3091,13 @@ LRESULT CALLBACK view_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case WM_KEYDOWN: {
         bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
-        bool hscroll = g.lay.width > g.vw && !g.lay.flow;
+        bool hscroll = doc->lay.width > g.vw && !doc->lay.flow;
         switch (wp) {
         case VK_UP: scroll_lines(-LINE); break;
         case VK_DOWN: scroll_lines(LINE); break;
         // a reflowable document's column is never wider than the view: Left and Right a screen, as Page Up and Down
-        case VK_LEFT: if (hscroll) scroll_to(g.sx - LINE, g.sy); else page_key(-1); break;
-        case VK_RIGHT: if (hscroll) scroll_to(g.sx + LINE, g.sy); else page_key(1); break;
+        case VK_LEFT: if (hscroll) scroll_to(doc->sx - LINE, doc->sy); else page_key(-1); break;
+        case VK_RIGHT: if (hscroll) scroll_to(doc->sx + LINE, doc->sy); else page_key(1); break;
         case VK_PRIOR: page_key(-1); break;
         case VK_NEXT: page_key(1); break;
         case VK_SPACE: scroll_screen(shift ? -1 : 1); break;
@@ -3186,14 +3201,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (n->hwndFrom == g.toolbar && n->code == NM_CUSTOMDRAW && bar_drawn())
             return lhbar::custom_draw((NMTBCUSTOMDRAW*)lp, menuband::active(), band_checked);
-        if (n->hwndFrom == g.tree) {
+        if (n->hwndFrom == doc->tree) {
             if (n->code == NM_CLICK) {   // a click on a row goes there, the row already selected or not
                 TVHITTESTINFO hit = {};
                 GetCursorPos(&hit.pt);
-                ScreenToClient(g.tree, &hit.pt);
-                HTREEITEM h = (HTREEITEM)SendMessageW(g.tree, TVM_HITTEST, 0, (LPARAM)&hit);
+                ScreenToClient(doc->tree, &hit.pt);
+                HTREEITEM h = (HTREEITEM)SendMessageW(doc->tree, TVM_HITTEST, 0, (LPARAM)&hit);
                 if (h && (hit.flags & TVHT_ONITEM)) {
-                    SendMessageW(g.tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)h);
+                    SendMessageW(doc->tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)h);
                     toc_go(h);
                     update_toolbar();
                 }
@@ -3205,7 +3220,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
             if (n->code == TVN_KEYDOWN && ((NMTVKEYDOWN*)lp)->wVKey == VK_RETURN) {
-                toc_go((HTREEITEM)SendMessageW(g.tree, TVM_GETNEXTITEM, TVGN_CARET, 0));
+                toc_go((HTREEITEM)SendMessageW(doc->tree, TVM_GETNEXTITEM, TVGN_CARET, 0));
                 SetFocus(g.view);
                 return 0;
             }
@@ -3214,8 +3229,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (n->code == NM_DBLCLK) {
                 TVHITTESTINFO hit = {};
                 GetCursorPos(&hit.pt);
-                ScreenToClient(g.tree, &hit.pt);
-                SendMessageW(g.tree, TVM_HITTEST, 0, (LPARAM)&hit);
+                ScreenToClient(doc->tree, &hit.pt);
+                SendMessageW(doc->tree, TVM_HITTEST, 0, (LPARAM)&hit);
                 return (hit.flags & TVHT_ONITEM) ? TRUE : FALSE;
             }
             if (n->code == TVN_ITEMEXPANDEDW) {
@@ -3223,7 +3238,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 // one): the selection read again once it has
                 LPARAM e = ((NMTREEVIEWW*)lp)->itemNew.lParam;
                 trace("toc %s %s", ((NMTREEVIEWW*)lp)->action == TVE_EXPAND ? "expanded" : "collapsed",
-                      e >= 0 && (size_t)e < g.toc.size() ? g.toc[(size_t)e].title.c_str() : "?");
+                      e >= 0 && (size_t)e < doc->toc.size() ? doc->toc[(size_t)e].title.c_str() : "?");
                 PostMessageW(hwnd, WM_TOC_SYNC, 0, 0);
             }
         }
@@ -3241,11 +3256,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         update_toolbar();
         return 0;
     case WM_TOC_SYNC:
-        if (g.tree) {
+        if (doc->tree) {
             TVITEMW it = {};
             it.mask = TVIF_PARAM;
-            it.hItem = (HTREEITEM)SendMessageW(g.tree, TVM_GETNEXTITEM, TVGN_CARET, 0);
-            g.toc_sel = it.hItem && SendMessageW(g.tree, TVM_GETITEMW, 0, (LPARAM)&it) ? (int)it.lParam : -1;
+            it.hItem = (HTREEITEM)SendMessageW(doc->tree, TVM_GETNEXTITEM, TVGN_CARET, 0);
+            doc->toc_sel = it.hItem && SendMessageW(doc->tree, TVM_GETITEMW, 0, (LPARAM)&it) ? (int)it.lParam : -1;
             update_locate();
             trace_toc();
         }
@@ -3253,9 +3268,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_RELOAD) {
             KillTimer(hwnd, TIMER_RELOAD);
-            long long stamp = file_stamp(g.path);
-            if (g.reload && g.reload_tries > 0) reload_doc();   // a read that failed: again
-            else if (stamp != -1 && stamp != g.file_stamp) reload_doc();
+            long long stamp = file_stamp(doc->path);
+            if (doc->reload && doc->reload_tries > 0) reload_doc();   // a read that failed: again
+            else if (stamp != -1 && stamp != doc->file_stamp) reload_doc();
             return 0;
         }
         break;
@@ -3314,7 +3329,9 @@ int main(int argc, char** argv)
     g.res = WuxLoadResources(mupf_res_start, (size_t)(mupf_res_end - mupf_res_start));
     g.accel = LoadAcceleratorsW(g.res, MAKEINTRESOURCEW(IDA_MAIN));
     g.menu = LoadMenuW(g.res, MAKEINTRESOURCEW(IDM_MAIN));
-    g.cache = new Cache(CACHE_BUDGET);
+    g.active = doc = new Doc;
+    g.tabs.push_back(doc);
+    doc->cache = new Cache(CACHE_BUDGET);
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wnd_proc;
@@ -3341,7 +3358,7 @@ int main(int argc, char** argv)
     status_base = (WNDPROC)SetWindowLongPtrW(g.status, GWLP_WNDPROC, (LONG_PTR)status_proc);
     g.view = CreateWindowExW(WS_EX_CLIENTEDGE, L"mupf_view", nullptr, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP,
                              0, 0, 10, 10, g.wnd, (HMENU)(INT_PTR)ID_VIEW, nullptr, nullptr);
-    g.tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, nullptr,
+    doc->tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, nullptr,
                              WS_CHILD | WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
                              0, 0, 10, 10, g.wnd, (HMENU)(INT_PTR)ID_TREE, nullptr, nullptr);
     g.errors = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr, WS_CHILD | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY |
@@ -3349,7 +3366,7 @@ int main(int argc, char** argv)
     SendMessageW(g.errors, WM_SETFONT, (WPARAM)GetStockObject(ANSI_FIXED_FONT), FALSE);   // (typst's carets line up)
     apply_font();
     DragAcceptFiles(g.wnd, TRUE);
-    g.eng = new Engine(engine_notify, nullptr);
+    doc->eng = new Engine(engine_notify, nullptr);
     apply_md_font();
     sync_header();
     layout_chrome();
@@ -3380,9 +3397,9 @@ int main(int argc, char** argv)
         DispatchMessageW(&m);
     }
     stop_compile();   // (the compiler and its directory)
-    delete g.eng;   // ends the thread, an abandoned render with it
-    g.eng = nullptr;
-    delete g.cache;
+    delete doc->eng;   // ends the thread, an abandoned render with it
+    doc->eng = nullptr;
+    delete doc->cache;
     trace("exit");
     return 0;
 }
