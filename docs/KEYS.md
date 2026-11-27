@@ -168,6 +168,10 @@ down (less a line) and "the first / last page" its top and bottom.
 | Ctrl+F | the Find box (under the Longhorn header the header's search box) |
 | Return, Shift+Return in the Find box; F3, Shift+F3 | search, the next / previous hit |
 | F4 | the Contents pane |
+| Ctrl+Shift+L | Locate in Contents: open the branches down to the entry the pages are in and select it |
+| Left, Right, `*` in the Contents pane | close / open the branch (Left on a closed one: its parent), open all under the row |
+| Ctrl+6, Ctrl+7, Ctrl+8, Ctrl+9 | Single Page, Continuous, Facing, Continuous - Facing (a choice: Acrobat 6 had no keys for them, mupdf's digits are its count) |
+| Ctrl+5 | Show Cover Page (with facing) |
 | Ctrl+L | Full Screen (Esc leaves it) |
 | Return, Esc in the status bar's page number (a click on it) | go to the page typed, back to the pages |
 | Esc in the header's search box | clear the search |

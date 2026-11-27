@@ -5,7 +5,9 @@
 # ink where the box is and white beside it; Page Down shows page 2; Home page 1; mupdf's keys (. , 2g g - W / n) do as
 # mupdf's; a click on the link goes to page 2 and Alt+Left back; the status bar's next arrow goes to page 2 and its number, clicked and typed, to page 1; the search for
 # "lantern" finds its 4 hits (Match 1 of 4), F3 goes to the second; the PDF written again is reloaded on its page; F4 shows the Contents pane with both chapters and a click on "Chapter One" goes to page 1; the pane's choice is in mupf.ini after Alt+F4, and
-# the window comes back with the pane shown; a file that is not a document gives a message box, not a crash; a protected
+# the window comes back with the pane shown; with a closed branch in the outline (mkpdf.py --nested) the pane shows the
+# section the page is in by its chapter's row, a click expands nothing, the pane's Locate button opens the way to the
+# section; Ctrl+6 .. Ctrl+9 and Ctrl+5 and the status bar's layout buttons set the page layout and the cover page; a file that is not a document gives a message box, not a crash; a protected
 # copy (mutool's encryption, when mutool is installed) asks for its password, again after a wrong one, and opens. The view
 # (view X Y W H, scroll SX SY PW PH): at 50% the page is in the middle of the view across; at the end the wheel and a drag
 # go no further; the middle button held and moved scrolls toward the pointer, clicked it stays on until a click, its origin
@@ -240,6 +242,61 @@ else
     check "Ctrl+G ends it" 3 "$(grep -c '^autoscroll off' $T/out.log)"
     if xdotool search --name '^Go To Page$' >/dev/null 2>&1; then bad "Ctrl+G opened Go To Page"; key Escape; sleep .3
     else ok "and opened nothing"; fi
+    quit
+fi
+
+# 5c. the outline with a closed branch (mkpdf.py --nested: Section One.One under Chapter One, halfway down page 1): the pane
+# shows the section by its chapter's row and expands nothing, a click on Chapter Two goes there and expands nothing, the
+# pane's Locate button opens the chapter and selects the section; the page layouts by their keys (Ctrl+6 .. Ctrl+9, Ctrl+5
+# the cover page) and by the status bar's buttons (layoutbar X,Y[*][-] from the window's top left: * pressed, - greyed)
+python3 -I "$R/tests/headless/mkpdf.py" --nested $T/docs/nested.pdf
+run $T/docs/nested.pdf
+if [ -n "$W" ]; then
+    wait_for 10 traced "^shown 1:"; sleep .3
+    traced "^tocitem 2 " || { key F4; wait_for 10 traced "^tocitem 2 "; }
+    check "the closed branch: the chapters' rows alone" "Chapter One|Chapter Two" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|')"
+    wait_for 5 traced "^toc follows 1 Section One.One (shown 0 Chapter One)"
+    traced "^toc follows 1 Section One.One (shown 0 Chapter One)" && ok "page 1: the section, shown by its chapter's row" ||
+        bad "page 1: no follow to Chapter One's row ($(last 'toc follows'))"
+    traced "^toc expanded" && bad "the branch was opened" || ok "the branch stays closed"
+    check "Locate has somewhere to go" on "$(last locate)"
+    set -- $(grep '^tocitem 2 ' $T/out.log | tail -1)
+    xdotool mousemove $3 $4 click 1
+    wait_for 10 page_is "Page 2 of 2"
+    check "a click on Chapter Two: page 2" "Page 2 of 2" "$(last status | cut -d'|' -f2)"
+    traced "^toc expanded" && bad "the click opened a branch" || ok "the click opened nothing"
+    set -- $(last view); xdotool mousemove $(($1 + $3 / 2)) $(($2 + $4 / 2)) click 1   # (the keys to the pages)
+    key Home; wait_for 10 page_is "Page 1 of 2"; sleep .3
+    set -- $(last locatebutton)
+    xdotool mousemove $1 $2 click 1
+    wait_for 5 traced "^toc located 1 Section One.One"
+    traced "^toc located 1 Section One.One" && ok "the pane's Locate button: the section located" || bad "the Locate button located nothing"
+    traced "^tocitem 1 .* Section One.One$" && ok "its row shown" || bad "the section's row not shown"
+    check "nothing left to locate" off "$(last locate)"
+    # the layouts' keys
+    marks() { last layoutbar | tr ' ' '\n' | sed 's/^[0-9]*,[0-9]*//; s/^$/./' | paste -sd ''; }
+    marks_are() { [ "$(marks)" = "$1" ]; }
+    key ctrl+6; wait_for 5 marks_are "*...-"; check "Ctrl+6: Single Page" "*...-" "$(marks)"
+    key ctrl+8; wait_for 5 marks_are "..*.."; check "Ctrl+8: Facing (the cover page enabled)" "..*.." "$(marks)"
+    key ctrl+5; wait_for 5 marks_are "..*.*"; check "Ctrl+5: Show Cover Page" "..*.*" "$(marks)"
+    key ctrl+9; wait_for 5 marks_are "...**"; check "Ctrl+9: Continuous - Facing" "...**" "$(marks)"
+    key ctrl+5; wait_for 5 marks_are "...*."; check "Ctrl+5 again: no cover page" "...*." "$(marks)"
+    key ctrl+7; wait_for 5 marks_are ".*..-"; check "Ctrl+7: Continuous" ".*..-" "$(marks)"
+    check "the trace: layout 1" 1 "$(last layout)"
+    # the status bar's buttons
+    geo=$(xwininfo -id $W)
+    CX=$(echo "$geo" | sed -n 's/.*Absolute upper-left X: *//p'); CY=$(echo "$geo" | sed -n 's/.*Absolute upper-left Y: *//p')
+    btn() { last layoutbar | cut -d' ' -f$1 | sed 's/[*-]*$//'; }
+    xy=$(btn 3); xdotool mousemove $((CX + ${xy%,*})) $((CY + ${xy#*,})) click 1
+    wait_for 5 marks_are "..*.."; check "the Facing button" "..*.." "$(marks)"
+    xy=$(btn 5); xdotool mousemove $((CX + ${xy%,*})) $((CY + ${xy#*,})) click 1
+    wait_for 5 marks_are "..*.*"; check "the cover page button" "..*.*" "$(marks)"
+    xy=$(btn 1); xdotool mousemove $((CX + ${xy%,*})) $((CY + ${xy#*,})) click 1
+    wait_for 5 marks_are "*...-"; check "the Single Page button (the cover page greyed)" "*...-" "$(marks)"
+    xy=$(btn 5); xdotool mousemove $((CX + ${xy%,*})) $((CY + ${xy#*,})) click 1; sleep .5
+    check "the greyed cover page button does nothing" "*...-" "$(marks)"
+    [ -n "$MUPF_STATUS_SHOT" ] && import -window $W "$MUPF_STATUS_SHOT"
+    key ctrl+8 ctrl+5 ctrl+7; wait_for 5 marks_are ".*..-"   # (Continuous without the cover page, for the next windows)
     quit
 fi
 

@@ -47,6 +47,7 @@ using namespace mupf;
 namespace {
 
 const UINT WM_ENGINE = WM_APP + 1;
+const UINT WM_TOC_SYNC = WM_APP + 2;   // the Contents tree's selection read again (after a branch closed over it)
 const int CACHE_BUDGET = 64 << 20;     // the rendered pages kept (layout.h's Cache)
 const int LINE = 40;                   // an arrow key's or a wheel notch's third, in pixels
 const int PREFETCH_AHEAD = 2, PREFETCH_BEHIND = 1;
@@ -123,13 +124,17 @@ struct App {
     int toc_w = PANE_DEFAULT;
     std::vector<TocItem> toc;
     std::vector<HTREEITEM> toc_items;   // the tree's row of each outline entry
-    int toc_at = -1;                    // the entry the crumbs show (-1: none)
-    int toc_sel = -2;                   // the entry selected in the pane (-1: none; -2: not yet)
+    int toc_at = -1;                    // the entry the view is in, the crumbs' (-1: none)
+    int toc_sel = -2;                   // the entry selected in the pane (-1: none; -2: not yet): toc_at or, when that is
+                                        // in a collapsed branch, the nearest ancestor shown (follow_toc)
+    int toc_chosen = -1, toc_chosen_sy = 0;   // the entry last gone to (a row, a crumb) and where that left the view
     // the Longhorn header (shell/lhheader.h) under the Longhorn themes, the toolbar below it; none under the XP themes
     HWND header = nullptr;
     HWND rebar = nullptr;               // under the header: the menu band (the menu bar would lie above the header)
     std::string crumbs_for;             // what the crumbs were made of: the document and the outline entry
-    RECT pane = {}, pane_close = {};
+    RECT pane = {}, pane_close = {}, pane_locate = {};
+    HTHEME toolbar_theme = nullptr;     // the style's Toolbar: the status bar's layout buttons' frames (none: classic)
+    int layout_pressed = -1;            // the status bar's layout button held down (0..4, -1 none)
     // the search: its hits in page order, each a rectangle a line, the one shown
     HWND find_edit = nullptr;           // the toolbar's Find box (the XP themes; a header without its search box)
     bool header_find = false;           // the Find box is the Longhorn header's search box
@@ -282,12 +287,50 @@ void load_state(int* x, int* y, int* w, int* h, bool* maxed)
 
 // ---- the status bar and the title ------------------------------------------------------------------------------------
 
+int layout_part_width();
+const int NAV_ARROW = 16, NAV_PAD = 2;
+
+// the status bar's parts, left to right: the message (the rest of the width), the page part (the arrows and "Page N of
+// M" as wide as the page count needs), the layout buttons, the zoom ("1600%" and the size grip). In a narrow window the
+// message part gives way first, then the others from the left.
+void status_parts()
+{
+    if (!g.status) return;
+    RECT rc;
+    GetClientRect(g.status, &rc);
+    HDC dc = GetDC(g.status);
+    HGDIOBJ of = SelectObject(dc, g.status_font ? (HGDIOBJ)g.status_font : GetStockObject(DEFAULT_GUI_FONT));
+    auto text_w = [&](const char* s) {
+        SIZE sz = {};
+        std::u16string w = W(s);
+        GetTextExtentPoint32W(dc, (LPCWSTR)w.c_str(), (int)w.size(), &sz);
+        return (int)sz.cx;
+    };
+    std::string digits(std::to_string(std::max(1, g.pages)).size(), '8');   // (as wide as the widest page number)
+    int page_w = text_w(("Page " + digits + " of " + digits).c_str()) + 2 * (NAV_ARROW + 2 * NAV_PAD) + 12;
+    int zoom_w = text_w("1600%") + 12 + GetSystemMetrics(SM_CXVSCROLL);
+    SelectObject(dc, of);
+    ReleaseDC(g.status, dc);
+    int w = rc.right;
+    int z = std::max(20, w - zoom_w), l = std::max(10, z - layout_part_width()), p = std::max(5, l - page_w);
+    int parts[4] = { p, l, z, -1 };
+    int now[4] = {};
+    if ((int)SendMessageW(g.status, SB_GETPARTS, 4, (LPARAM)now) == 4 && !memcmp(now, parts, sizeof parts)) return;
+    SendMessageW(g.status, SB_SETPARTS, 4, (LPARAM)parts);
+    SendMessageW(g.status, SB_SETTEXTW, 1 | SBT_OWNERDRAW, 0);
+    SendMessageW(g.status, SB_SETTEXTW, 2 | SBT_OWNERDRAW, 0);
+    SendMessageW(g.status, SB_SETTEXTW, 3, (LPARAM)WS(g.status_text[2]));
+    if (g.page_edit && GetFocus() == g.page_edit) SetFocus(g.view);   // (the edit hides) the parts moved
+}
+
 void set_status(int part, const std::string& text)
 {
     if (g.status_text[part] == text) return;
     g.status_text[part] = text;
-    // the page part is drawn by the window (page_nav: the arrows around the text)
-    if (g.status) SendMessageW(g.status, SB_SETTEXTW, part == 1 ? 1 | SBT_OWNERDRAW : part, part == 1 ? 0 : (LPARAM)WS(text));
+    // the page part is drawn by the window (page_nav: the arrows around the text); the layout buttons are the bar's part 2,
+    // the zoom its last
+    if (g.status) SendMessageW(g.status, SB_SETTEXTW, part == 1 ? 1 | SBT_OWNERDRAW : part == 2 ? 3 : part, part == 1 ? 0 : (LPARAM)WS(text));
+    if (part == 1) status_parts();   // (the page part's width follows the page count)
     trace("status %s|%s|%s", g.status_text[0].c_str(), g.status_text[1].c_str(), g.status_text[2].c_str());
 }
 
@@ -1470,6 +1513,7 @@ void update_menu()
     for (UINT id : { CMD_CLOSE, CMD_RELOAD, CMD_PROPERTIES, CMD_FIRST, CMD_LAST, CMD_GOTO, CMD_ZOOM_IN, CMD_ZOOM_OUT, CMD_ACTUAL,
                      CMD_FIT_PAGE, CMD_FIT_WIDTH, CMD_ROT_CW, CMD_ROT_CCW })
         enable(id, d);
+    enable(CMD_LOCATE, d && !g.toc.empty());
     enable(CMD_ROT_CW, d && !g.flow);
     enable(CMD_ROT_CCW, d && !g.flow);
     enable(CMD_PREV, d && step_page(-1) >= 0);
@@ -1510,6 +1554,8 @@ void rotate(int by)
     trace("rotation %d", g.rot);
 }
 
+void locate_toc();
+
 void command(int id)
 {
     switch (id) {
@@ -1538,6 +1584,7 @@ void command(int id)
         // the keys stay with the pages: the tree takes the focus when it is clicked (or tabbed to), not when it is shown
         if (!g.show_toc && GetFocus() == g.tree) SetFocus(g.view);
         break;
+    case CMD_LOCATE: locate_toc(); break;
     case CMD_ZOOM_IN: if (g.opened) set_zoom(Z_CUSTOM, zoom_in(g.zoom), centre_anchor()); break;
     case CMD_ZOOM_OUT: if (g.opened) set_zoom(Z_CUSTOM, zoom_out(g.zoom), centre_anchor()); break;
     case CMD_ACTUAL: if (g.opened) set_zoom(Z_CUSTOM, 1.0, centre_anchor()); break;
@@ -1586,7 +1633,10 @@ void command(int id)
 
 // ---- the toolbar -------------------------------------------------------------------------------------------------------
 
-enum { GL_PREV, GL_NEXT, GL_PREV_OFF, GL_NEXT_OFF, GL_ZOOMOUT, GL_ZOOMIN, GL_ACTUAL, GL_FITPAGE, GL_FITWIDTH, GL_CONTENTS, GL_FIND, GL_COUNT };
+enum { GL_PREV, GL_NEXT, GL_PREV_OFF, GL_NEXT_OFF, GL_ZOOMOUT, GL_ZOOMIN, GL_ACTUAL, GL_FITPAGE, GL_FITWIDTH, GL_CONTENTS, GL_FIND,
+       GL_LOCATE, GL_SINGLE, GL_CONTINUOUS, GL_FACING, GL_CONT_FACING, GL_COVER, GL_COUNT };
+// each glyph's greyed copy (a disabled button's) follows the strip: GL_COUNT + i
+inline int greyed(int i) { return GL_COUNT + i; }
 
 // the glyphs: plain shapes in XP's toolbar colours on a key colour (mupf's own drawing, 16 x 16)
 void draw_glyph(HDC dc, int i, int ox)
@@ -1673,16 +1723,51 @@ void draw_glyph(HDC dc, int i, int ox)
         Rectangle(dc, ox + 7, 11, ox + 13, 13);
         done(op, ob);
         break;
+    // Locate in Contents: a tree's lines and rows, the deepest row in the selection's blue
+    case GL_LOCATE:
+        op = pen(grey, 1); ob = nullptr;
+        MoveToEx(dc, ox + 2, 2, nullptr); LineTo(dc, ox + 2, 13); LineTo(dc, ox + 5, 13);
+        MoveToEx(dc, ox + 2, 7, nullptr); LineTo(dc, ox + 5, 7);
+        MoveToEx(dc, ox + 7, 9, nullptr); LineTo(dc, ox + 7, 13); LineTo(dc, ox + 9, 13);
+        done(op, ob);
+        op = pen(grey, 1); ob = brush(grey);
+        Rectangle(dc, ox + 1, 0, ox + 4, 3);
+        Rectangle(dc, ox + 6, 6, ox + 13, 8);
+        done(op, ob);
+        op = pen(dark, 1); ob = brush(blue);
+        Rectangle(dc, ox + 9, 11, ox + 16, 16);
+        done(op, ob);
+        break;
+    // the page layouts (Acrobat 6's four and the cover page, as small pages): one page; pages in a column; two side by
+    // side; two by two; a pair under a page alone on the right
+    case GL_SINGLE: page(4, 1, 12, 15); break;
+    case GL_CONTINUOUS: page(4, 0, 12, 7); page(4, 9, 12, 16); break;
+    case GL_FACING: page(1, 2, 9, 14); page(8, 2, 16, 14); break;
+    case GL_CONT_FACING: page(1, 0, 9, 7); page(8, 0, 16, 7); page(1, 9, 9, 16); page(8, 9, 16, 16); break;
+    case GL_COVER: page(8, 0, 16, 7); page(1, 9, 9, 16); page(8, 9, 16, 16); break;
+    }
+    if (i >= GL_SINGLE && i <= GL_COVER) {   // a line of text on each page, in the toolbar's blue
+        op = pen(blue, 1); ob = nullptr;
+        auto line = [&](int x0, int x1, int y) { MoveToEx(dc, ox + x0, y, nullptr); LineTo(dc, ox + x1, y); };
+        switch (i) {
+        case GL_SINGLE: line(6, 10, 4); line(6, 10, 7); line(6, 10, 10); break;
+        case GL_CONTINUOUS: line(6, 10, 3); line(6, 10, 12); break;
+        case GL_FACING: line(3, 7, 6); line(3, 7, 9); line(10, 14, 6); line(10, 14, 9); break;
+        case GL_CONT_FACING: line(3, 7, 3); line(10, 14, 3); line(3, 7, 12); line(10, 14, 12); break;
+        case GL_COVER: line(10, 14, 3); line(3, 7, 12); line(10, 14, 12); break;
+        }
+        done(op, ob);
     }
 }
 
-// the strip drawn on magenta, made a 32 bpp image with alpha (magenta transparent, the rest opaque)
+// the strip drawn on magenta, made a 32 bpp image with alpha (magenta transparent, the rest opaque), and after it the same
+// greyed (a disabled button's: the grey of each pixel's luminance, lightened, as the toolbar's disabled images)
 HIMAGELIST make_glyphs()
 {
-    HIMAGELIST il = ImageList_Create(16, 16, ILC_COLOR32, GL_COUNT, 0);
+    HIMAGELIST il = ImageList_Create(16, 16, ILC_COLOR32, 2 * GL_COUNT, 0);
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = GL_COUNT * 16;
+    bi.bmiHeader.biWidth = 2 * GL_COUNT * 16;
     bi.bmiHeader.biHeight = -16;
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
@@ -1691,14 +1776,23 @@ HIMAGELIST make_glyphs()
     HDC dc = CreateCompatibleDC(nullptr);
     HGDIOBJ old = SelectObject(dc, strip);
     HBRUSH key = CreateSolidBrush(RGB(255, 0, 255));
-    RECT r = { 0, 0, GL_COUNT * 16, 16 };
+    RECT r = { 0, 0, 2 * GL_COUNT * 16, 16 };
     FillRect(dc, &r, key);
     DeleteObject(key);
     for (int i = 0; i < GL_COUNT; i++) draw_glyph(dc, i, i * 16);
     SelectObject(dc, old);
     DeleteDC(dc);
     uint32_t* px = (uint32_t*)bits;
-    for (int i = 0; i < GL_COUNT * 16 * 16; i++) px[i] = (px[i] & 0xffffff) == 0xff00ff ? 0 : (px[i] | 0xff000000u);
+    const int W = 2 * GL_COUNT * 16, half = GL_COUNT * 16;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < half; x++) {
+            uint32_t& p = px[y * W + x];
+            if ((p & 0xffffff) == 0xff00ff) { p = 0; px[y * W + half + x] = 0; continue; }
+            p |= 0xff000000u;
+            int lum = ((p >> 16 & 255) * 30 + (p >> 8 & 255) * 59 + (p & 255) * 11) / 100;
+            uint32_t gr = (uint32_t)(128 + lum / 2);
+            px[y * W + half + x] = 0xff000000u | gr << 16 | gr << 8 | gr;
+        }
     ImageList_Add(il, strip, nullptr);
     DeleteObject(strip);
     return il;
@@ -1879,7 +1973,6 @@ void apply_md_font()
 // the next page or spread, greyed at the ends), a click on the text the page number as an edit (Return goes there, Escape
 // or a click elsewhere leaves it). Longhorn's and XP's viewers had no such part (Acrobat 6 had its page box and arrows in
 // a toolbar at the bottom of the window): the layout is mupf's choice, the arrows mupf's glyphs.
-const int NAV_ARROW = 16, NAV_PAD = 2;
 
 // the part's arrows and text in the status bar's client coordinates; false without a status bar or a document
 bool nav_rects(RECT* prev, RECT* text, RECT* next)
@@ -1957,14 +2050,25 @@ void edit_page_number()
 }
 
 WNDPROC status_base = nullptr;
+int layout_hit(POINT pt);
+bool layout_enabled(int i);
 
-// the status bar's clicks on the page part
+// the status bar's clicks on the page part and the layout buttons
 LRESULT CALLBACK status_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     RECT p, t, n;
     POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
     switch (msg) {
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
+        int b = layout_hit(pt);
+        if (b >= 0) {
+            if (layout_enabled(b)) {
+                g.layout_pressed = b;
+                SetCapture(h);
+                InvalidateRect(h, nullptr, FALSE);
+            }
+            return 0;
+        }
         if (g.opened && nav_rects(&p, &t, &n)) {
             InflateRect(&p, NAV_PAD, NAV_PAD);
             InflateRect(&n, NAV_PAD, NAV_PAD);
@@ -1978,7 +2082,19 @@ LRESULT CALLBACK status_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if (PtInRect(&t, pt)) { edit_page_number(); return 0; }
         }
         break;
+    }
     case WM_LBUTTONUP:
+        if (g.layout_pressed >= 0) {
+            int b = g.layout_pressed;
+            g.layout_pressed = -1;
+            ReleaseCapture();
+            if (layout_hit(pt) == b && layout_enabled(b)) {
+                trace("layoutbar press %d", b);
+                command(b < 4 ? CMD_SINGLE + b : CMD_COVER);
+            }
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
         if (g.nav_pressed) {
             int dir = g.nav_pressed;
             g.nav_pressed = 0;
@@ -1995,13 +2111,97 @@ LRESULT CALLBACK status_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
     case WM_CAPTURECHANGED:
-        if (g.nav_pressed) { g.nav_pressed = 0; InvalidateRect(h, nullptr, FALSE); }
+        if (g.nav_pressed || g.layout_pressed >= 0) { g.nav_pressed = 0; g.layout_pressed = -1; InvalidateRect(h, nullptr, FALSE); }
         break;
     case WM_COMMAND:   // the page edit's notifications: nothing to do
         if ((HWND)lp == g.page_edit) return 0;
         break;
     }
     return CallWindowProcW(status_base, h, msg, wp, lp);
+}
+
+// ---- the status bar's layout part --------------------------------------------------------------------------------------
+// Between the page part and the zoom: the page layouts as a group of small toggle buttons (Single Page, Continuous,
+// Facing, Continuous - Facing), the one shown pressed, and after a gap Show Cover Page (pressed when on; with facing
+// only). Acrobat 6 had its page layout buttons at the bottom of its window, beside the page navigation: the place is
+// its; the glyphs are mupf's, the frames the style's toolbar buttons (Toolbar.BUTTON's checked and pressed; classic: a
+// sunken edge). A reflowable document has no layouts: all greyed.
+const int LAYOUT_BUTTONS = 5, LAYOUT_BTN = 22, LAYOUT_GAP = 6, LAYOUT_PAD = 3;
+
+int layout_part_width() { return LAYOUT_PAD * 2 + LAYOUT_BUTTONS * LAYOUT_BTN + LAYOUT_GAP; }
+
+// button i (0..3 the layouts, 4 the cover page) in the status bar's client coordinates; false without the part
+bool layout_rect(int i, RECT* out)
+{
+    RECT r;
+    if (!g.status || !IsWindowVisible(g.status) || !SendMessageW(g.status, SB_GETRECT, 2, (LPARAM)&r)) return false;
+    int x = r.left + LAYOUT_PAD + i * LAYOUT_BTN + (i == 4 ? LAYOUT_GAP : 0);
+    int h = std::min((int)(r.bottom - r.top), 20);
+    int y = (r.top + r.bottom - h) / 2;
+    *out = { x, y, x + LAYOUT_BTN, y + h };
+    return x + LAYOUT_BTN <= r.right;
+}
+
+bool layout_enabled(int i) { return g.opened && !g.flow && (i < 4 || is_facing(g.mode)); }
+bool layout_checked(int i) { return i < 4 ? (int)g.mode == i : g.cover; }
+
+void trace_layout_part()
+{
+    if (!g.trace) return;
+    RECT wr;
+    GetWindowRect(g.wnd, &wr);
+    std::string s = "layoutbar";
+    for (int i = 0; i < LAYOUT_BUTTONS; i++) {
+        RECT r;
+        if (!layout_rect(i, &r)) return;
+        MapWindowPoints(g.status, nullptr, (POINT*)&r, 2);
+        char b[48];
+        snprintf(b, sizeof b, " %d,%d%s%s", (int)(r.left + r.right) / 2 - (int)wr.left, (int)(r.top + r.bottom) / 2 - (int)wr.top,
+                 layout_checked(i) && layout_enabled(i) ? "*" : "", layout_enabled(i) ? "" : "-");
+        s += b;
+    }
+    static std::string last;
+    if (last != s) { last = s; trace("%s", s.c_str()); }
+}
+
+// WM_DRAWITEM of the layout part
+void draw_layout_part(const DRAWITEMSTRUCT* di)
+{
+    HDC dc = di->hDC;
+    if (!g.toolbar_theme && IsThemeActive()) g.toolbar_theme = OpenThemeData(g.status, L"Toolbar");
+    for (int i = 0; i < LAYOUT_BUTTONS; i++) {
+        RECT r;
+        if (!layout_rect(i, &r)) break;
+        bool on = layout_enabled(i), checked = on && layout_checked(i), down = on && g.layout_pressed == i;
+        if (checked || down) {
+            if (g.toolbar_theme) DrawThemeBackground(g.toolbar_theme, dc, TP_BUTTON, down ? TS_PRESSED : TS_CHECKED, &r, nullptr);
+            else {
+                RECT f = r;
+                if (checked && !down) {   // classic: the checked button's lighter face (XP's dither, as a blend)
+                    COLORREF a = GetSysColor(COLOR_3DFACE), b = GetSysColor(COLOR_3DHILIGHT);
+                    HBRUSH br = CreateSolidBrush(RGB((GetRValue(a) + GetRValue(b)) / 2, (GetGValue(a) + GetGValue(b)) / 2,
+                                                     (GetBValue(a) + GetBValue(b)) / 2));
+                    FillRect(dc, &f, br);
+                    DeleteObject(br);
+                }
+                DrawEdge(dc, &f, BDR_SUNKENOUTER, BF_RECT);
+            }
+        }
+        int gl = (i < 4 ? GL_SINGLE + i : GL_COVER);
+        int off = down || (checked && !g.toolbar_theme) ? 1 : 0;
+        ImageList_Draw(g.glyphs, on ? gl : greyed(gl), dc, (r.left + r.right) / 2 - 8 + off, (r.top + r.bottom) / 2 - 8 + off, ILD_NORMAL);
+    }
+    trace_layout_part();
+}
+
+// a press on a layout button: which one (-1 none)
+int layout_hit(POINT pt)
+{
+    for (int i = 0; i < LAYOUT_BUTTONS; i++) {
+        RECT r;
+        if (layout_rect(i, &r) && PtInRect(&r, pt)) return i;
+    }
+    return -1;
 }
 
 // ---- the Contents pane -------------------------------------------------------------------------------------------------
@@ -2043,6 +2243,9 @@ void fill_toc()
 void trace_toc()
 {
     if (!g.trace || !g.tree || !IsWindowVisible(g.tree)) return;
+    POINT lc = { (g.pane_locate.left + g.pane_locate.right) / 2, (g.pane_locate.top + g.pane_locate.bottom) / 2 };
+    ClientToScreen(g.wnd, &lc);
+    trace("locatebutton %d %d", (int)lc.x, (int)lc.y);   // its middle, in root coordinates
     for (HTREEITEM h = (HTREEITEM)SendMessageW(g.tree, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0); h;
          h = (HTREEITEM)SendMessageW(g.tree, TVM_GETNEXTITEM, TVGN_NEXTVISIBLE, (LPARAM)h)) {
         RECT r;
@@ -2063,8 +2266,10 @@ void trace_toc()
 void go_entry(int i)
 {
     if (i < 0 || (size_t)i >= g.toc.size() || g.toc[(size_t)i].page < 0) return;
-    g.toc_at = i;
+    g.toc_at = g.toc_chosen = i;
+    g.toc_chosen_sy = -1;
     go_page(g.toc[(size_t)i].page, g.toc[(size_t)i].y);
+    g.toc_chosen_sy = g.sy;   // (it stays while the view does: follow_toc)
     update_page_box();    // (go_page did not when the page stayed)
 }
 
@@ -2080,7 +2285,10 @@ void toc_go(HTREEITEM h)
     go_entry((int)it.lParam);
 }
 
-// the pane's title row: the name on the face colour and the close button's cross (the two of XP's Explorer bar)
+bool locate_enabled();
+
+// the pane's title row: the name on the face colour and the close button's cross (the two of XP's Explorer bar), and
+// left of the cross Locate in Contents (mupf's: a toolbar glyph, flat as the cross)
 void paint_pane(HDC dc)
 {
     if (IsRectEmpty(&g.pane)) return;
@@ -2089,9 +2297,13 @@ void paint_pane(HDC dc)
     HGDIOBJ of = SelectObject(dc, g.font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-    RECT tr = { title.left + 6, title.top, g.pane_close.left - 4, title.bottom };
+    RECT tr = { title.left + 6, title.top, g.pane_locate.left - 4, title.bottom };
     DrawTextW(dc, L"Contents", -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     SelectObject(dc, of);
+    // Locate in Contents: flat as the cross, greyed when the entry the view is in is the row selected (nothing to locate)
+    bool can = locate_enabled();
+    ImageList_Draw(g.glyphs, can ? GL_LOCATE : greyed(GL_LOCATE), dc, (g.pane_locate.left + g.pane_locate.right) / 2 - 8,
+                   (g.pane_locate.top + g.pane_locate.bottom) / 2 - 8, ILD_NORMAL);
     HPEN pen = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_BTNTEXT));
     HGDIOBJ op = SelectObject(dc, pen);
     int cx = (g.pane_close.left + g.pane_close.right) / 2, cy = (g.pane_close.top + g.pane_close.bottom) / 2;
@@ -2161,21 +2373,82 @@ std::string leaf_text()
     return b;
 }
 
-// the Contents pane follows the page: the entry the page is in selected (Acrobat 7's), its parents opened. Of the
-// entries that start on the same page the one chosen (a row clicked, a drop-down entry: go_entry) stays.
+// the entry the pane shows for entry i: i itself, or when a branch above it is collapsed the topmost collapsed one (the
+// nearest ancestor on a visible row)
+int toc_visible(int i)
+{
+    if (!g.tree || i < 0 || (size_t)i >= g.toc_items.size()) return i;
+    for (int a : toc_chain(i)) {
+        if (a == i) break;
+        UINT st = (UINT)SendMessageW(g.tree, TVM_GETITEMSTATE, (WPARAM)g.toc_items[(size_t)a], TVIS_EXPANDED);
+        if (!(st & TVIS_EXPANDED)) return a;
+    }
+    return i;
+}
+
+// selects row i (TVC_UNKNOWN: no jump) without expanding anything: TVM_SELECTITEM makes its row visible, expanding the
+// branches above it, so only a row on view is given to it (toc_visible)
+void toc_select(int i)
+{
+    if (!g.tree) return;
+    bool row = i >= 0 && (size_t)i < g.toc_items.size();
+    SendMessageW(g.tree, TVM_SELECTITEM, TVGN_CARET, row ? (LPARAM)g.toc_items[(size_t)i] : 0);
+}
+
+void update_locate();
+
+// The Contents pane follows the page: the entry the page is in selected (Acrobat 7's). Nothing is expanded for it (XP's
+// Explorer tree does not open a branch for a selection made from outside it): an entry in a collapsed branch is shown by
+// its nearest ancestor on a visible row, and Locate in Contents (locate_toc) opens the way down to it. The entry gone to
+// last (a row clicked, a crumb's entry: go_entry) stays while the view is where that put it (the last headings of a
+// Markdown file, which cannot be scrolled to the view's top, would else give the one above them), and among the entries
+// that start on the same page of a paged document while the page does.
 void follow_toc()
 {
     int at = g.opened ? toc_entry_at(g.current) : -1;
-    if (!g.markdown && at >= 0 && g.toc_at >= 0 && (size_t)g.toc_at < g.toc.size() &&
-        g.toc[(size_t)g.toc_at].page == g.toc[(size_t)at].page)
-        at = g.toc_at;
+    int chosen = g.toc_chosen;
+    if (chosen >= 0 && (size_t)chosen < g.toc.size() && at >= 0 &&
+        (g.toc_chosen_sy < 0 || g.sy == g.toc_chosen_sy || (!g.markdown && g.toc[(size_t)chosen].page == g.toc[(size_t)at].page)))
+        at = chosen;
+    else g.toc_chosen = -1;
     g.toc_at = at;
-    if (at == g.toc_sel) return;
+    int shown = toc_visible(at);
+    if (shown == g.toc_sel) return;
+    g.toc_sel = shown;
+    toc_select(shown);
+    if (g.tree && shown >= 0) {
+        if (shown == at) trace("toc follows %d %s", at, g.toc[(size_t)at].title.c_str());
+        else trace("toc follows %d %s (shown %d %s)", at, g.toc[(size_t)at].title.c_str(), shown, g.toc[(size_t)shown].title.c_str());
+    }
+    update_locate();
+}
+
+// Locate in Contents (Ctrl+Shift+L, the button in the pane's title row): the branches down to the entry the view is in
+// opened and that entry selected; the pane shown first when it was not
+void locate_toc()
+{
+    if (!g.opened || !g.tree) return;
+    if (!g.show_toc) { g.show_toc = true; layout_chrome(); }
+    int at = g.toc_at;
+    if (at < 0 || (size_t)at >= g.toc_items.size()) return;
+    for (int a : toc_chain(at))
+        if (a != at) SendMessageW(g.tree, TVM_EXPAND, TVE_EXPAND, (LPARAM)g.toc_items[(size_t)a]);
     g.toc_sel = at;
-    if (g.tree && at >= 0 && (size_t)at < g.toc_items.size()) {
-        SendMessageW(g.tree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)g.toc_items[(size_t)at]);   // TVC_UNKNOWN: no jump
-        trace("toc follows %d %s", at, g.toc[(size_t)at].title.c_str());
-    } else if (g.tree) SendMessageW(g.tree, TVM_SELECTITEM, TVGN_CARET, 0);
+    toc_select(at);
+    trace("toc located %d %s", at, g.toc[(size_t)at].title.c_str());
+    trace_toc();
+    update_locate();
+}
+
+// there is somewhere to locate: the entry the view is in is not the row selected (a branch above it collapsed)
+bool locate_enabled() { return g.opened && g.toc_at >= 0 && g.toc_sel != g.toc_at; }
+
+void update_locate()
+{
+    static int traced = -1;
+    int on = locate_enabled();
+    if (on != traced) trace("locate %s", (traced = on) ? "on" : "off");
+    if (!IsRectEmpty(&g.pane_locate)) InvalidateRect(g.wnd, &g.pane_locate, TRUE);
 }
 
 void update_header()
@@ -2397,10 +2670,7 @@ void layout_chrome()
         RECT s;
         GetWindowRect(g.status, &s);
         bottom -= s.bottom - s.top;
-        int w = rc.right;
-        int parts[3] = { std::max(10, w - 220), std::max(20, w - 80), -1 };
-        SendMessageW(g.status, SB_SETPARTS, 3, (LPARAM)parts);
-        if (g.page_edit && GetFocus() == g.page_edit) SetFocus(g.view);   // (the edit hides) the parts moved
+        status_parts();
     }
     // the compiler's diagnostics: across the window under the pages, above the status bar
     bool errs = g.errors && g.errors_on && !g.fullscreen;
@@ -2423,14 +2693,16 @@ void layout_chrome()
         int w = std::max(PANE_MIN, std::min(g.toc_w, (int)rc.right - PANE_MIN));
         g.pane = { 0, top, w, bottom };
         g.pane_close = { w - 4 - 16, top + (PANE_TITLE - 14) / 2, w - 4, top + (PANE_TITLE - 14) / 2 + 14 };
+        g.pane_locate = { g.pane_close.left - 4 - 18, top + (PANE_TITLE - 18) / 2, g.pane_close.left - 4, top + (PANE_TITLE - 18) / 2 + 18 };
         MoveWindow(g.tree, 0, top + PANE_TITLE, w, std::max(1, bottom - top - PANE_TITLE), TRUE);
         left = w + SPLITTER;
-    } else g.pane = g.pane_close = {};
+    } else g.pane = g.pane_close = g.pane_locate = {};
     InvalidateRect(g.wnd, nullptr, TRUE);
     MoveWindow(g.view, left, top, std::max(1, (int)rc.right - left), std::max(1, bottom - top), TRUE);
     update_menu();
     trace_toc();
     trace_nav();   // (the status bar may have moved without being drawn again)
+    trace_layout_part();
 }
 
 // ---- the view's window -------------------------------------------------------------------------------------------------
@@ -2865,6 +3137,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
         if (PtInRect(&g.pane_close, p)) { command(CMD_CONTENTS); return 0; }
+        if (PtInRect(&g.pane_locate, p)) { command(CMD_LOCATE); return 0; }
         if (!IsRectEmpty(&g.pane) && p.x >= g.pane.right && p.x < g.pane.right + SPLITTER) {
             g.splitting = true;
             SetCapture(hwnd);
@@ -2890,6 +3163,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DRAWITEM:
         if (wp == (WPARAM)ID_STATUS && ((DRAWITEMSTRUCT*)lp)->itemID == 1) { draw_nav((DRAWITEMSTRUCT*)lp); return TRUE; }
+        if (wp == (WPARAM)ID_STATUS && ((DRAWITEMSTRUCT*)lp)->itemID == 2) { draw_layout_part((DRAWITEMSTRUCT*)lp); return TRUE; }
         break;
     case WM_COMMAND:
         if (lp == 0 || (HWND)lp == g.toolbar) { command(LOWORD(wp)); return 0; }
@@ -2935,7 +3209,23 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 SetFocus(g.view);
                 return 0;
             }
-            if (n->code == TVN_ITEMEXPANDEDW) trace_toc();
+            // a double click on a row goes there twice and opens nothing (only the button and the keys expand: a long
+            // outline stays as it was left); on the button it is the tree's
+            if (n->code == NM_DBLCLK) {
+                TVHITTESTINFO hit = {};
+                GetCursorPos(&hit.pt);
+                ScreenToClient(g.tree, &hit.pt);
+                SendMessageW(g.tree, TVM_HITTEST, 0, (LPARAM)&hit);
+                return (hit.flags & TVHT_ONITEM) ? TRUE : FALSE;
+            }
+            if (n->code == TVN_ITEMEXPANDEDW) {
+                // a branch closed over the selection selects its row (the tree does, without a notification, after this
+                // one): the selection read again once it has
+                LPARAM e = ((NMTREEVIEWW*)lp)->itemNew.lParam;
+                trace("toc %s %s", ((NMTREEVIEWW*)lp)->action == TVE_EXPAND ? "expanded" : "collapsed",
+                      e >= 0 && (size_t)e < g.toc.size() ? g.toc[(size_t)e].title.c_str() : "?");
+                PostMessageW(hwnd, WM_TOC_SYNC, 0, 0);
+            }
         }
         if (n->code == TTN_GETDISPINFOW) {
             NMTTDISPINFOW* d = (NMTTDISPINFOW*)lp;
@@ -2950,6 +3240,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         on_engine();
         update_toolbar();
         return 0;
+    case WM_TOC_SYNC:
+        if (g.tree) {
+            TVITEMW it = {};
+            it.mask = TVIF_PARAM;
+            it.hItem = (HTREEITEM)SendMessageW(g.tree, TVM_GETNEXTITEM, TVGN_CARET, 0);
+            g.toc_sel = it.hItem && SendMessageW(g.tree, TVM_GETITEMW, 0, (LPARAM)&it) ? (int)it.lParam : -1;
+            update_locate();
+            trace_toc();
+        }
+        return 0;
     case WM_TIMER:
         if (wp == TIMER_RELOAD) {
             KillTimer(hwnd, TIMER_RELOAD);
@@ -2962,6 +3262,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_THEMECHANGED: case WM_SETTINGCHANGE: case WM_SYSCOLORCHANGE:
         if (msg == WM_THEMECHANGED) {
             lhbar::theme_changed();   // the theme's gradient, before a command bar is made for it
+            if (g.toolbar_theme) { CloseThemeData(g.toolbar_theme); g.toolbar_theme = nullptr; }   // (opened again when drawn)
             sync_header();   // to or from a Longhorn theme
             if (g.rebar) menuband::fonts_changed();
         }

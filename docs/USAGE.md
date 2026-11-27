@@ -1139,7 +1139,10 @@ scrolls as far as its edge and the margin around it, no further, by any means (t
 Resizing the window keeps what is in its middle there. The toolbar's order and glyphs (Zoom Out, Zoom In | Actual Size, Fit Page, Fit Width | the Find box, Find Next) are
 mupf's, as is the status bar's page part, which is the page navigation under both looks: the previous and next arrows
 around "Page N of M" (greyed at the first and last page); a click on the text makes the number an edit (type a number,
-Return). There is no shot of Acrobat 6 to measure.
+Return). After it come the page layouts as small toggle buttons (Single Page, Continuous, Facing, Continuous - Facing,
+then Show Cover Page), the one shown pressed, all greyed for a document without pages (Markdown, EPUB): Acrobat 6 had
+such buttons at the foot of its window, the glyphs are mupf's. The parts are as wide as they need (the page part as the
+page count), the message part takes the rest. There is no shot of Acrobat 6 to measure.
 
 Under the Longhorn themes (the session theme's `Explorer.chrome`, as for the Explorer) the window has the Explorer's header
 at its top: the same band, title and breadcrumb, pixel for pixel, with Back and Forward as mupf's (their drop-downs
@@ -1160,9 +1163,10 @@ and a page scrolled past before it is drawn is dropped (its drawing stopped). Th
 drawn within 64 MB, two ahead and one behind drawn before you get there; a page too large to draw whole (past 24 MB: Letter
 above about 270%) is drawn as the part in view.
 
-- **Page Layout** (View): Single Page (one page at a time; Page Down, Space at its bottom, the wheel past it go to the next),
-  Continuous (the pages in a column, the default), Facing and Continuous - Facing (two pages side by side), Show Cover Page (with
-  facing: the first page alone on the right, then 2-3, 4-5, as a book opens).
+- **Page Layout** (View, the status bar's buttons, Ctrl+6 .. Ctrl+9): Single Page (one page at a time; Page Down, Space at
+  its bottom, the wheel past it go to the next), Continuous (the pages in a column, the default), Facing and Continuous -
+  Facing (two pages side by side), Show Cover Page (Ctrl+5; with facing: the first page alone on the right, then 2-3, 4-5,
+  as a book opens). The keys are a choice: Acrobat 6 had none and mupdf's digits are its page count (`123g`).
 - **Zoom**: Zoom In and Out (Ctrl++ and Ctrl+-, Ctrl+wheel about the pointer) go by Acrobat's steps, 8.33% to 1600%; Actual Size
   (Ctrl+1) is 100%, 96 pixels to the inch; Fit Page (Ctrl+0) and Fit Width (Ctrl+2) follow the window's size, as does mupdf's
   fit height (H: the page's height in the window whatever its width; no menu item). Rotate
@@ -1187,8 +1191,13 @@ above about 270%) is drawn as the part in view.
 - **Focus**: the pages have the keyboard focus when a document opens and after a click in them; the Contents pane's tree
   only when it is clicked (F4 shows it and leaves the keys with the pages), the Find box when it is clicked or asked for.
 - **Contents** (View > Contents, F4, the cross in its title closes it): the document's outline in a tree on the left, as XP's
-  Explorer bar; a click on an entry goes there, the arrow keys go as they select, and as the pages move the entry they are in
-  is selected (Acrobat 7's). The splitter beside it sizes it.
+  Explorer bar; a click on an entry goes there and selects it, the arrow keys go as they select, and as the pages move the
+  entry they are in is selected (Acrobat 7's). Only the tree's +/- buttons and its keys (Left, Right, `*`, `+`, `-`) open
+  and close branches: neither a click on an entry (a double click neither) nor following the pages opens one, so a long
+  outline stays as it was left. When the entry the pages are in lies in a closed branch, the branch's row is selected and
+  Locate in Contents (View, Ctrl+Shift+L, the button left of the cross) opens the way down to the entry and selects it;
+  the button is greyed when the entry is the row selected. The branches opened stay open over a reload of the file. The
+  splitter beside it sizes it.
 - **Find** (Ctrl+F: the toolbar's Find box, under the Longhorn header the header's search box): Return searches from the
   current page on (case does not matter) and shows the first hit; Return again, F3 or Find Next go to the next hit,
   Shift+Return and Shift+F3 back; Escape in the header's box clears the search. Every hit is marked yellow, the one
@@ -1256,7 +1265,10 @@ TARGET` (a page's links), `watch DIR` and `reload FILE` (a document followed and
 reload or a jump to another file put the view), `key C` (one of mupdf's keys), `compile PROGRAM PDF`, `compiled SUMMARY`,
 `compile failed SUMMARY`, `compiler ended SUMMARY` (a source's compiler), `status MESSAGE|Page 1 of 2|100%`, `pagenav PREVX PREVY TEXTX TEXTY NEXTX NEXTY` (the status bar's
 arrows and number, from the window's top left), `pagenav next`, `page edit`, `tocitem INDEX X Y TITLE`, `toc follows INDEX
-TITLE`, `header N rows`, `rebar N rows`, `large header on`, `find box header`, `crumbs A > B > Page 1 of 2`, `header go KEY`),
+TITLE` (`toc follows INDEX TITLE (shown INDEX TITLE)` when a branch above it is closed), `toc expanded TITLE`, `toc
+collapsed TITLE`, `toc located INDEX TITLE`, `locate on` / `off` (Locate in Contents has somewhere to go), `locatebutton X
+Y`, `layoutbar X,Y[*][-] ...` (the status bar's five layout buttons from the window's top left, `*` pressed, `-` greyed),
+`layoutbar press N`, `header N rows`, `rebar N rows`, `large header on`, `find box header`, `crumbs A > B > Page 1 of 2`, `header go KEY`),
 for scripts.
 
 ## File types and programs (lhde-mime)

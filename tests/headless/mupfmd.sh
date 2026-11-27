@@ -8,7 +8,9 @@
 # opens other.md in the same window and Alt+Left comes back; a heading appended to the file is laid out without a key
 # pressed; the window made wider and narrower lays it out again to the view's width, at most 980 px. A long file: Page
 # Down, Page Up, Down, Right, End, Home and mupdf's . j k , G g scroll it by a screen less a line, a line, to its ends,
-# pressed at once after the open (the view has the focus). Pixel bands come from
+# pressed at once after the open (the view has the focus). An outline with a branch closed (Left): a click on the last
+# heading expands nothing and the pane stays on it, scrolled into the branch the pane selects its row, Ctrl+Shift+L opens
+# it to the heading; the layout buttons are greyed. Pixel bands come from
 # the headings' places (tocentry: points down the page, the page FW points wide). Needs mupf (built when MuPDF is
 # installed), Xvfb, xdotool, python3 and ImageMagick; prints "skip: ..." and passes without them.
 # Usage: tests/headless/mupfmd.sh [:DISPLAY]
@@ -238,6 +240,55 @@ else
     timeout 10 xdotool windowactivate --sync $W 2>/dev/null; xdotool key alt+F4
     for i in $(seq 100); do kill -0 $P 2>/dev/null || break; sleep .1; done
     kill -0 $P 2>/dev/null && { kill $P; bad "long.md: mupf did not exit"; }
+    wait $P 2>/dev/null
+fi
+
+# the Contents pane: a click on an entry goes there and expands nothing (the last heading, which cannot be scrolled to the
+# view's top, stays the one selected: the heading above it, in a branch closed by Left, was selected and its branch opened
+# before); scrolled into the closed branch the pane selects the branch's row (locate on); Ctrl+Shift+L opens it and selects
+# the heading; the layout buttons are greyed (a column of text has no page layouts)
+python3 -I -c '
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write("# Intro\n\n")
+    for i in range(40): f.write("Intro paragraph %d, some text to make it long.\n\n" % i)
+    f.write("## Details\n\n")
+    for i in range(40): f.write("Details paragraph %d, some text to make it long.\n\n" % i)
+    f.write("# Last\n\nThe end.\n")' $T/docs/outline.md
+: > $T/out.log
+"$B" $T/docs/outline.md >> $T/out.log 2>$T/err.log & P=$!
+W=$(wait_window 10 --classname '^mupf$')
+if [ -z "$W" ]; then bad "outline.md: no mupf window"
+else
+    timeout 10 xdotool windowactivate --sync $W 2>/dev/null
+    wait_for 10 traced "^shown 1:"
+    key F4; wait_for 10 traced "^tocitem 2 "
+    set -- $(grep '^tocitem 0 ' $T/out.log | tail -1)
+    xdotool mousemove $3 $4 click 1; wait_for 5 traced "^toc go Intro"
+    xdotool key Left; wait_for 5 traced "^toc collapsed Intro"
+    traced "^toc collapsed Intro" && ok "Left in the tree closes Intro" || bad "Left did not close Intro"
+    # Last is now on the row under Intro, where Details was
+    x=$(grep '^tocitem 2 ' $T/out.log | tail -1 | cut -d' ' -f3); y=$(grep '^tocitem 1 ' $T/out.log | tail -1 | cut -d' ' -f4)
+    echo "click" >> $T/out.log
+    xdotool mousemove $x $y click 1; wait_for 5 traced "^toc go Last"; sleep .5
+    traced "^toc go Last" && ok "a click on Last goes there" || bad "the click on Last went nowhere"
+    after() { sed -n '/^click$/,$p' $T/out.log | grep -c "$1"; }
+    check "and expands nothing" 0 "$(after '^toc expanded')"
+    check "the pane does not follow to the heading above" 0 "$(after '^toc follows 1 Details')"
+    timeout 10 xdotool windowactivate --sync $W 2>/dev/null
+    set -- $(last view); xdotool mousemove $(($1 + $3 / 2)) $(($2 + $4 / 2)) click 1; xdotool key Prior Prior
+    wait_for 5 traced "^toc follows 1 Details (shown 0 Intro)"
+    traced "^toc follows 1 Details (shown 0 Intro)" && ok "in the closed branch: Intro's row selected" || bad "no follow to Intro's row ($(last 'toc follows'))"
+    check "Locate in Contents has somewhere to go" on "$(last locate)"
+    check "still nothing expanded" 0 "$(after '^toc expanded')"
+    key ctrl+shift+l; wait_for 5 traced "^toc located 1 Details"
+    traced "^toc located 1 Details" && ok "Ctrl+Shift+L: Details located" || bad "Ctrl+Shift+L located nothing"
+    traced "^tocitem 1 .* Details$" && ok "its row shown" || bad "Details' row not shown"
+    check "nothing left to locate" off "$(last locate)"
+    check "the layout buttons greyed" "-----" "$(last layoutbar | tr ' ' '\n' | sed 's/^[0-9]*,[0-9]*//' | paste -sd '')"
+    timeout 10 xdotool windowactivate --sync $W 2>/dev/null; xdotool key alt+F4
+    for i in $(seq 100); do kill -0 $P 2>/dev/null || break; sleep .1; done
+    kill -0 $P 2>/dev/null && { kill $P; bad "outline.md: mupf did not exit"; }
     wait $P 2>/dev/null
 fi
 

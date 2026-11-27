@@ -5,8 +5,11 @@
  * Ctrl+0, Fit Width Ctrl+2, Full Screen Ctrl+L, Document Properties Ctrl+D, Find Ctrl+F, F4 for the navigation pane,
  * Back and Forward Alt+Left and Alt+Right). Go To Page is Ctrl+G (notepad's Go To, where Acrobat had Ctrl+N); Ctrl++ is
  * Ctrl+= or Ctrl+Shift+= alike, so rotating is Ctrl+] and Ctrl+[ (mupdf's ] and [) rather than Acrobat's Ctrl+Shift++ and
- * Ctrl+Shift+-; Show Cover Page is Acrobat 7's; Reload is mupdf's r (Acrobat had none). The Go To Page dialog has
- * notepad's Go To layout.
+ * Ctrl+Shift+-; Show Cover Page is Acrobat 7's; Reload is mupdf's r (Acrobat had none). The page layouts' keys are a
+ * choice (Acrobat 6 had none, mupdf has no layouts, and mupdf's digits are its count, 123g): Ctrl+6 .. Ctrl+9 in the menu's
+ * order after Acrobat's zoom keys on Ctrl+0 .. Ctrl+2 (SumatraPDF, a later viewer with Acrobat's zoom keys, has its layouts
+ * on Ctrl+6 .. Ctrl+8), Show Cover Page Ctrl+5 beside them; Locate in Contents Ctrl+Shift+L is mupf's (Ctrl+L is Full
+ * Screen; a later Acrobat had no such command). The Go To Page dialog has notepad's Go To layout.
  * Build: make apps/mupf/mupf.res (mingw windres; the .res is checked in); embedded by mupf.cpp.
  */
 #include <windows.h>
@@ -40,6 +43,7 @@ BEGIN
         MENUITEM "&Toolbar", CMD_TOOLBAR
         MENUITEM "Status &Bar", CMD_STATUSBAR
         MENUITEM "&Contents\tF4", CMD_CONTENTS
+        MENUITEM "Locate in Co&ntents\tCtrl+Shift+L", CMD_LOCATE
         MENUITEM "Large &Header", CMD_LARGE_HEADER
         MENUITEM SEPARATOR
         MENUITEM "Zoom &In\tCtrl++", CMD_ZOOM_IN
@@ -50,12 +54,12 @@ BEGIN
         MENUITEM SEPARATOR
         POPUP "Page &Layout"
         BEGIN
-            MENUITEM "&Single Page", CMD_SINGLE
-            MENUITEM "&Continuous", CMD_CONTINUOUS
-            MENUITEM "&Facing", CMD_FACING
-            MENUITEM "Continuous - F&acing", CMD_CONT_FACING
+            MENUITEM "&Single Page\tCtrl+6", CMD_SINGLE
+            MENUITEM "&Continuous\tCtrl+7", CMD_CONTINUOUS
+            MENUITEM "&Facing\tCtrl+8", CMD_FACING
+            MENUITEM "Continuous - F&acing\tCtrl+9", CMD_CONT_FACING
             MENUITEM SEPARATOR
-            MENUITEM "Show Co&ver Page", CMD_COVER
+            MENUITEM "Show Co&ver Page\tCtrl+5", CMD_COVER
         END
         MENUITEM "Rotate Cloc&kwise\tCtrl+]", CMD_ROT_CW
         MENUITEM "Rotate Counterclock&wise\tCtrl+[", CMD_ROT_CCW
@@ -101,6 +105,12 @@ BEGIN
     VK_OEM_MINUS, CMD_ZOOM_OUT, VIRTKEY, CONTROL, SHIFT
     VK_OEM_6, CMD_ROT_CW, VIRTKEY, CONTROL
     VK_OEM_4, CMD_ROT_CCW, VIRTKEY, CONTROL
+    "L", CMD_LOCATE, VIRTKEY, CONTROL, SHIFT
+    "6", CMD_SINGLE, VIRTKEY, CONTROL
+    "7", CMD_CONTINUOUS, VIRTKEY, CONTROL
+    "8", CMD_FACING, VIRTKEY, CONTROL
+    "9", CMD_CONT_FACING, VIRTKEY, CONTROL
+    "5", CMD_COVER, VIRTKEY, CONTROL
     "^L", CMD_FULLSCREEN
     "^G", CMD_GOTO
 END
