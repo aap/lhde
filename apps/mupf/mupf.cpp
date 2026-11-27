@@ -1,10 +1,10 @@
 // mupf: lhde's document viewer (docs/USAGE.md "mupf"), an application on the public entry point (wux/wux.h, shell/shell.h,
 // apps/app.mk; docs/APPLICATIONS.md).
 //
-//   mupf [FILE]
+//   mupf [FILE...]
 //
 // A window in the idiom of XP's programs: the menu bar (File, Edit, View, Go, Help), a toolbar of small buttons, the pages
-// on mupdf's grey, the status bar. XP had no PDF viewer of its own; Acrobat Reader 6 (2003) is what one looked like
+// on mupdf's grey, the status bar; with several documents a tab bar, a document a tab ("the tabs" below). XP had no PDF viewer of its own; Acrobat Reader 6 (2003) is what one looked like
 // there, and where mupf follows it (the page layouts, the keys, the black frame and shadow of a page) the names say so;
 // where it follows mupdf (the grey, a page centred in the view) too; the toolbar's order and glyphs are mupf's taste, not
 // a measured layout.
@@ -59,7 +59,7 @@ const int ERROR_LINES = 9;             // the compiler's pane: this many lines o
 const int PANE_TITLE = 22, SPLITTER = 4, PANE_MIN = 80, PANE_DEFAULT = 200;
 // the document's file written: read again once the writes have settled; a read that fails (a file caught half written)
 // tried again RELOAD_TRIES times RELOAD_RETRY ms apart
-const UINT_PTR TIMER_RELOAD = 1;
+const UINT_PTR TIMER_RELOAD = 100;    // + the tab's id
 const int RELOAD_DELAY = 150, RELOAD_RETRY = 300, RELOAD_TRIES = 3;
 // the view's timers: a reflowable document laid out again once the window's size has settled (a drag-resize lays it out
 // once, not at every step); the middle button's autoscroll, a step a frame
@@ -143,6 +143,9 @@ struct Doc {
     std::string comp_status;            // what the compiler said last (the status bar's message part)
     std::string errors_text;            // the diagnostics of its last failed compile ("": none, the pane hidden)
     std::string message;                // the status bar's message part, shown while it is the active tab
+    unsigned shown_at = 0;              // when it was last activated (share_cache: the oldest pages go first)
+    HICON icon = nullptr;               // its file's icon on its tab (icon_for the file named)
+    std::string icon_for;
 };
 
 struct App {
@@ -159,6 +162,7 @@ struct App {
     std::vector<Doc*> tabs;
     Doc* active = nullptr;
     int next_id = 1;
+    unsigned shown_clock = 0;
     int vw = 0, vh = 0;                 // the view's size
     bool in_layout = false;
     // chrome
@@ -204,6 +208,14 @@ struct App {
 App g;
 // the tab worked on: the active one, or for a moment another (with_doc: its file written, its compiler's output)
 Doc* doc = nullptr;
+// the tab worked on is the one shown: the window's chrome (status bar, title, header, scroll bars) is its
+bool fg() { return doc == g.active; }
+
+int tab_index(const Doc* d)
+{
+    for (size_t i = 0; i < g.tabs.size(); i++) if (g.tabs[i] == d) return (int)i;
+    return -1;
+}
 
 // the toolbar is a band on the menu band's row (under the Longhorn header: make_toolbar)
 bool in_band() { return g.toolbar && GetParent(g.toolbar) == g.rebar && g.rebar; }
@@ -340,6 +352,8 @@ void status_parts()
 
 void set_status(int part, const std::string& text)
 {
+    if (part == 0) doc->message = text;
+    if (!fg()) return;   // (a tab in the background: its message shown when it is activated)
     if (g.status_text[part] == text) return;
     g.status_text[part] = text;
     // the page part is drawn by the window (page_nav: the arrows around the text); the layout buttons are the bar's part 2,
@@ -371,8 +385,13 @@ void update_page_box()
 // the document's name: the file's, a compiled source's (not its PDF's)
 std::string doc_name() { return base_of(doc->source.empty() ? doc->path : doc->source); }
 
+void tabs_changed();
+
+// the window's title is the active tab's document; a tab's label is its document's name (tab_label)
 void update_title()
 {
+    tabs_changed();
+    if (!fg()) return;
     // a Markdown file's title is its first H1 (the page's own name, as a browser shows a README's), else the file's name
     std::string name = !doc->source.empty() ? base_of(doc->source) : doc->markdown && !doc->title.empty() ? doc->title : base_of(doc->path);
     std::string t = doc->opened || !doc->path.empty() || !doc->source.empty() ? name + " - mupf" : "mupf";
@@ -409,6 +428,7 @@ void trace_where()
 
 void update_scrollbars()
 {
+    if (!fg()) return;
     SCROLLINFO si = {};
     si.cbSize = sizeof si;
     si.fMask = SIF_ALL | SIF_DISABLENOSCROLL;   // the vertical bar always there, as Acrobat's
@@ -554,7 +574,7 @@ void scroll_to(int x, int y)
     clamp_scroll();
     update_scrollbars();
     int dx = ox - doc->sx, dy = oy - doc->sy;
-    if (!g.back || (!dx && !dy) || abs(dx) >= g.vw || abs(dy) >= g.vh) { scrolled(); return; }
+    if (!fg() || !g.back || (!dx && !dy) || abs(dx) >= g.vw || abs(dy) >= g.vh) { scrolled(); return; }
     ScrollWindowEx(g.view, dx, dy, nullptr, nullptr, nullptr, nullptr, SW_INVALIDATE);
     if (g.autoscroll) {
         RECT m = autoscroll_mark_rect();
@@ -672,7 +692,7 @@ Anchor top_anchor() { return anchor_at(g.vw / 2, 0); }
 // goes: ahead two, behind one) while the cache has room
 void request()
 {
-    if (!doc->opened || !doc->eng || doc->relaying) return;
+    if (!fg() || !doc->opened || !doc->eng || doc->relaying) return;   // (a tab in the background renders nothing)
     std::vector<Job> jobs;
     std::vector<int> in = pages_in_view(doc->lay, doc->sx, doc->sy, g.vw, g.vh);
     size_t room = doc->cache->budget();
@@ -867,7 +887,24 @@ void paint_view(HDC dc, const RECT& rc)
 
 // ---- the document ------------------------------------------------------------------------------------------------------
 
-void engine_notify(void*) { PostMessageW(g.wnd, WM_ENGINE, 0, 0); }
+// a tab's engine has events (ctx: the tab's id); the active tab takes them at once, another when it is activated (its
+// engine keeps them until then)
+void engine_notify(void* ctx) { PostMessageW(g.wnd, WM_ENGINE, (WPARAM)(intptr_t)ctx, 0); }
+
+Doc* doc_by_id(int id)
+{
+    for (Doc* d : g.tabs) if (d->id == id) return d;
+    return nullptr;
+}
+
+// f with d the tab worked on (a tab in the background: its file written, its compiler's output)
+template <class F> void with_doc(Doc* d, F f)
+{
+    Doc* was = doc;
+    doc = d;
+    f();
+    doc = was;
+}
 
 void fill_toc();
 void trace_toc();
@@ -886,7 +923,7 @@ void unwatch_file()
     if (doc->watch->fd() >= 0) sys::unwatch_fd(doc->watch->fd());
     delete doc->watch;
     doc->watch = nullptr;
-    KillTimer(g.wnd, TIMER_RELOAD);
+    KillTimer(g.wnd, TIMER_RELOAD + doc->id);
     trace("watch off");
 }
 
@@ -904,9 +941,10 @@ void watch_file()
         trace("watch none");
         return;
     }
-    sys::watch_fd(doc->watch->fd(), [](int, void*) {
-        if (doc->watch && doc->watch->take()) SetTimer(g.wnd, TIMER_RELOAD, RELOAD_DELAY, nullptr);
-    }, nullptr);
+    sys::watch_fd(doc->watch->fd(), [](int, void* ctx) {
+        Doc* d = doc_by_id((int)(intptr_t)ctx);
+        if (d && d->watch && d->watch->take()) SetTimer(g.wnd, TIMER_RELOAD + d->id, RELOAD_DELAY, nullptr);
+    }, (void*)(intptr_t)doc->id);
     trace("watch %s", doc->watch->dir().c_str());
 }
 
@@ -928,7 +966,7 @@ void close_doc()
     doc->format.clear();
     doc->error.clear();
     unwatch_file();
-    KillTimer(g.wnd, TIMER_RELOAD);
+    KillTimer(g.wnd, TIMER_RELOAD + doc->id);
     doc->reload = false;
     doc->flow = doc->relaying = false;
     doc->flow_w = 0;
@@ -972,7 +1010,7 @@ void reload_doc()
 {
     if (doc->path.empty()) return;
     if (!doc->opened) { open_doc(doc->path, doc->password); return; }   // (nothing shown: an open)
-    KillTimer(g.wnd, TIMER_RELOAD);
+    KillTimer(g.wnd, TIMER_RELOAD + doc->id);
     doc->restore = true;
     doc->restore_at = { doc->path, doc->current, doc->sx, doc->sy };
     doc->restore_anchor.clear();
@@ -1005,7 +1043,8 @@ void open_place(const Place& p, const std::string& anchor = std::string())
 // the compiler's diagnostics in the pane under the pages ("": the pane hidden)
 void show_errors(const std::string& text)
 {
-    if (!g.errors) return;
+    doc->errors_text = text;
+    if (!g.errors || !fg()) return;
     std::string t;
     for (char c : text) { if (c == '\n') t += '\r'; t += c; }   // (the edit's line ends)
     bool want = !text.empty();
@@ -1063,7 +1102,7 @@ void on_compiler()
 }
 
 // FILE.typ, FILE.tex: shown as the PDF their compiler makes of them (typst watch, latexmk -pvc: compile.h), into
-// mupf-PID in mupf's state directory; true when path is such a source (shown or, without its compiler, said so)
+// mupf-PID-N in mupf's state directory (N the tab's id); true when path is such a source (shown or, without its compiler, said so)
 bool open_source(const std::string& path)
 {
     Compiler::Kind k = Compiler::kind_of(path);
@@ -1077,7 +1116,7 @@ bool open_source(const std::string& path)
     char st[4096];
     std::string parent = lhde_state_dir(st, sizeof st) ? st : "/tmp";
     Compiler::sweep(parent, "mupf-");
-    std::string dir = parent + "/mupf-" + std::to_string((long)getpid());
+    std::string dir = parent + "/mupf-" + std::to_string((long)getpid()) + "-" + std::to_string(doc->id);   // (a tab's own)
     std::string err;
     if (!doc->comp.start(k, doc->source, dir, &err)) {
         doc->comp_status = "Cannot show " + base_of(doc->source) + ": " + err;
@@ -1089,7 +1128,10 @@ bool open_source(const std::string& path)
     char* real = realpath(dir.c_str(), nullptr);
     doc->comp_out = (real ? std::string(real) : dir) + "/" + base_of(doc->comp.output());
     free(real);
-    sys::watch_fd(doc->comp.fd(), [](int, void*) { on_compiler(); }, nullptr);
+    sys::watch_fd(doc->comp.fd(), [](int, void* ctx) {
+        Doc* d = doc_by_id((int)(intptr_t)ctx);
+        if (d) with_doc(d, on_compiler);
+    }, (void*)(intptr_t)doc->id);
     doc->comp_status = std::string(Compiler::program(k)) + ": compiling...";
     set_status(0, doc->comp_status);
     trace("compile %s %s", Compiler::program(k), doc->comp_out.c_str());
@@ -1151,6 +1193,8 @@ void relaid(Event& e)
     trace("relaid %d pages %g", doc->pages, doc->flow_w);
     if (!doc->search.needle.empty()) start_search(doc->search.needle);
 }
+
+void share_cache();
 
 void on_engine()
 {
@@ -1224,7 +1268,7 @@ void on_engine()
         case Event::FAILED: {
             if (doc->reload) {   // the file caught half written, or broken now: the pages as they were, tried again
                 trace("reload failed %s", e.error.c_str());
-                if (++doc->reload_tries <= RELOAD_TRIES) SetTimer(g.wnd, TIMER_RELOAD, RELOAD_RETRY, nullptr);
+                if (++doc->reload_tries <= RELOAD_TRIES) SetTimer(g.wnd, TIMER_RELOAD + doc->id, RELOAD_RETRY, nullptr);
                 else {
                     doc->reload = false;   // (relaying stays: the next write opens it again)
                     doc->reload_tries = 0;
@@ -1256,6 +1300,7 @@ void on_engine()
                   (int)lround(e.tile->zoom * 100));
             doc->cache->put(e.tile, doc->current, doc->zoom);
             e.tile = nullptr;
+            if (g.tabs.size() > 1) share_cache();
             InvalidateRect(g.view, nullptr, FALSE);
             break;
         case Event::HITS: case Event::SEARCH_DONE:
@@ -1402,7 +1447,11 @@ void take_hits(const Event& e)
     }
 }
 
-void open_dialog()
+Doc* open_tab(const std::string& path, bool show);
+
+// File > Open (Ctrl+O) into the active tab; Open in New Tab (Ctrl+T, the tab bar's new tab button) into a new one, shown
+// (the active tab when it has no document)
+void open_dialog(bool new_tab)
 {
     WCHAR file[4096] = {};
     OPENFILENAMEW ofn = {};
@@ -1417,7 +1466,8 @@ void open_dialog()
     ofn.lpstrTitle = L"Open";
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&ofn)) return;
-    open_file(WuxUtf8(file));
+    if (new_tab && (doc->opened || !doc->path.empty() || !doc->source.empty())) open_tab(WuxUtf8(file), true);
+    else open_file(WuxUtf8(file));
 }
 
 // ---- the window --------------------------------------------------------------------------------------------------------
@@ -1509,6 +1559,7 @@ void set_fullscreen(bool on)
 
 void update_menu()
 {
+    if (!fg()) return;
     HMENU m = g.menu;
     auto check = [&](UINT id, bool on) { CheckMenuItem(m, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
     auto enable = [&](UINT id, bool on) { EnableMenuItem(m, id, MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)); };
@@ -1539,7 +1590,7 @@ void update_menu()
 
 void update_toolbar()
 {
-    if (!g.toolbar) return;
+    if (!g.toolbar || !fg()) return;
     auto en = [](int id, bool on) { SendMessageW(g.toolbar, TB_ENABLEBUTTON, id, MAKELONG(on, 0)); };
     bool d = doc->opened;
     for (int id : { CMD_ZOOM_IN, CMD_ZOOM_OUT, CMD_ACTUAL, CMD_FIT_PAGE, CMD_FIT_WIDTH }) en(id, d);
@@ -1569,13 +1620,573 @@ void rotate(int by)
     trace("rotation %d", doc->rot);
 }
 
+// ---- the tabs ----------------------------------------------------------------------------------------------------------
+// Several documents in one window, a tab each (IE7's and Firefox's tabs on XP): each its own engine thread, layout, render
+// cache, scroll position, history, search and Contents tree; the window's title, the header's crumbs, the status bar and
+// the pane are the active tab's. The rendered pages kept are the window's budget (CACHE_BUDGET) across the tabs: a tab in
+// the background renders nothing, and its pages are the first dropped when the active one needs the room.
+
+void autoscroll_stop();
+void on_engine();
+
+// a tab's label: its document's name (as the window's title), "New Tab" for one without a document (Firefox's name)
+std::string tab_label(const Doc* d)
+{
+    if (!d->source.empty()) return base_of(d->source);
+    if (d->markdown && !d->title.empty()) return d->title;
+    if (!d->path.empty()) return base_of(d->path);
+    return "New Tab";
+}
+
+// a new tab (not yet shown), its layout and zoom those of the tab it is opened from (the first: mupf.ini's)
+Doc* new_doc(const Doc* like)
+{
+    Doc* d = new Doc;
+    d->id = g.next_id++;
+    if (like) {
+        d->mode = like->mode_before_flow >= 0 ? (Mode)like->mode_before_flow : like->mode;
+        d->cover = like->cover;
+        d->zmode = like->zmode;
+        d->zoom = like->zoom;
+    }
+    return d;
+}
+
+// its windows and threads, once the window is there: the Contents tree (hidden until it is the active tab's), the engine,
+// the cache
+void init_doc(Doc* d)
+{
+    d->tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, nullptr,
+                              WS_CHILD | WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
+                              0, 0, 10, 10, g.wnd, (HMENU)(INT_PTR)ID_TREE, nullptr, nullptr);
+    if (g.font) SendMessageW(d->tree, WM_SETFONT, (WPARAM)g.font, FALSE);
+    d->cache = new Cache(CACHE_BUDGET);
+    d->eng = new Engine(engine_notify, (void*)(intptr_t)d->id);
+    if (!g.md_font.family.empty() || !g.md_font.file[0].empty()) d->eng->set_font(g.md_font);
+}
+
+// the window's budget over the tabs: past it the other tabs' pages go first, the least recently shown first
+void share_cache()
+{
+    size_t total = 0;
+    for (Doc* d : g.tabs) total += d->cache ? d->cache->bytes() : 0;
+    if (total <= (size_t)CACHE_BUDGET) return;
+    std::vector<Doc*> by_age(g.tabs);
+    std::sort(by_age.begin(), by_age.end(), [](const Doc* a, const Doc* b) { return a->shown_at < b->shown_at; });
+    for (Doc* d : by_age) {
+        if (total <= (size_t)CACHE_BUDGET) break;
+        if (d == g.active || !d->cache || !d->cache->bytes()) continue;
+        size_t before = d->cache->bytes(), over = total - CACHE_BUDGET;
+        d->cache->set_budget(before > over ? before - over : 0);
+        d->cache->trim(d->current, d->zoom);
+        d->cache->set_budget(CACHE_BUDGET);
+        total -= before - d->cache->bytes();
+        trace("tab %d pages dropped %zu bytes", tab_index(d) + 1, before - d->cache->bytes());
+    }
+}
+
+void show_errors(const std::string& text);
+
+// d shown: its pane, its errors, its place in the view (laid out again for the view's size, which may have changed while
+// it was in the background), its title, crumbs and status; what its engine sent meanwhile taken
+void activate(Doc* d)
+{
+    if (!d || d == g.active) return;
+    Doc* old = g.active;
+    if (old) {
+        if (g.autoscroll) autoscroll_stop();
+        g.panning = false;
+        if (old->eng) old->eng->want({});   // (its renders stop; its pages stay until the room is needed)
+        if (old->tree && GetFocus() == old->tree) SetFocus(g.view);
+    }
+    g.active = doc = d;
+    d->shown_at = ++g.shown_clock;
+    g.crumbs_for.clear();
+    g.count = 0;
+    show_errors(d->errors_text);
+    layout_chrome();
+    Anchor a = resize_anchor();
+    relayout(a);
+    set_status(0, d->message);
+    update_title();
+    update_page_box();
+    on_engine();
+    update_toolbar();
+    InvalidateRect(g.view, nullptr, FALSE);
+    trace("tab %d of %zu %s", tab_index(d) + 1, g.tabs.size(), tab_label(d).c_str());
+}
+
+// a new tab after the active one, shown or left in the background, path opened in it ("": an empty tab)
+Doc* open_tab(const std::string& path, bool show)
+{
+    Doc* d = new_doc(g.active);
+    init_doc(d);
+    g.tabs.insert(g.tabs.begin() + (g.active ? tab_index(g.active) + 1 : (int)g.tabs.size()), d);
+    if (show) {
+        activate(d);
+        if (!path.empty()) open_file(path);
+    } else if (!path.empty()) {
+        with_doc(d, [&] {
+            view_size();
+            open_file(path);
+        });
+    }
+    tabs_changed();
+    layout_chrome();   // (the tab bar shows with a second tab)
+    return d;
+}
+
+// a tab closed (Ctrl+W, its close button, a middle click): its compiler stopped, its watch ended, its engine and thread
+// gone; the next tab to the right shown (else the one to the left). The last tab is not closed: its document is (File >
+// Close), the window staying.
+void close_tab(Doc* d)
+{
+    if (!d) return;
+    if (g.tabs.size() <= 1) {
+        with_doc(d, [] {
+            stop_compile();
+            close_doc();
+            doc->path.clear();
+            update_title();
+        });
+        return;
+    }
+    int at = tab_index(d);
+    if (d == g.active) activate(g.tabs[(size_t)(at + 1 < (int)g.tabs.size() ? at + 1 : at - 1)]);
+    with_doc(d, [] {
+        stop_compile();
+        unwatch_file();
+        KillTimer(g.wnd, TIMER_RELOAD + doc->id);
+    });
+    delete d->eng;   // (ends its thread)
+    delete d->cache;
+    if (d->tree) DestroyWindow(d->tree);
+    g.tabs.erase(g.tabs.begin() + at);
+    trace("tab closed %d, %zu left", at + 1, g.tabs.size());
+    if (d->icon) DestroyIcon(d->icon);
+    delete d;
+    tabs_changed();
+    layout_chrome();
+    update_title();
+}
+
+// Ctrl+Tab, Ctrl+Shift+Tab (and Ctrl+Page Down, Page Up): the next or previous tab, round
+void cycle_tab(int dir)
+{
+    int n = (int)g.tabs.size();
+    if (n < 2) return;
+    activate(g.tabs[(size_t)((tab_index(g.active) + dir + n) % n)]);
+}
+
+// ---- the tab bar -------------------------------------------------------------------------------------------------------
+// A row of the tabs across the window under the toolbar (the XP themes) or under the menu band (the Longhorn header), with
+// the new tab button after the last tab; hidden with one tab (IE7's), unless flxp.ini's mupf_tabs = always. Two looks,
+// measured against lhde's Firefox looks (share/firefox/userChrome.css.in), so that mupf's tabs and Firefox's look alike:
+//   XP, Firefox 4's on XP (the xp section): a 26-row BTNFACE row; the tabs from x 2, overlapping by a pixel, Firefox 4's
+//     100 to 250 px wide; the selected tab 24 rows from row 2 over the line under the others (joined to what is below), the
+//     others 21 rows from row 4; drawn as the style's Tab.TABITEM (normal, hot, selected; the selected one's lower edge
+//     left out), the line its side edge's colour; classic, Windows' tab control in the 3D colours. Text 6 px from the left.
+//   Longhorn, Firefox's Longhorn navigation (the longhorn and lhopaque sections): 23-row tabs from x 0, 200 px at most,
+//     square-shouldered (2 px corners), a dark outer edge (black at 36%) and a light inner one, a glossy fill lighter in
+//     its upper half (translucent white over the row), the selected one near white; dark grey text (#45403d); under them
+//     the 2 rows of the line the content starts below (white at 40%, then BTNSHADOW). The row is the caption's colour
+//     (ACTIVECAPTION), as Firefox's Longhorn look gives its tab row when its menu bar lies between it and the glass.
+// The close button (on the active tab, IE7's), its glyph and the new tab button's "+" are mupf's drawings (Firefox's
+// pictures are not lhde's to copy); a middle click on a tab closes it, a double click on the empty row opens a new one.
+const int TAB_ID = 20;
+struct TabBox { RECT r = {}; RECT close = {}; };
+struct {
+    HWND wnd = nullptr;
+    std::vector<TabBox> boxes;      // the tabs' rectangles, in g.tabs' order
+    RECT newtab = {};
+    int hot = -1;                   // the tab under the pointer (-1 none); NEW_HOT the new tab button
+    bool hot_close = false;
+    int pressed_close = -1;         // the tab whose close button is held down
+    bool pressed_new = false;
+    HTHEME theme = nullptr;         // the style's Tab (the XP look)
+    std::string traced;
+} tbar;
+const int NEW_HOT = 1000;
+void command(int id);
+
+bool tabs_always() { return shell::setting("mupf_tabs", "") == "always"; }
+bool tabbar_shown() { return (g.tabs.size() > 1 || tabs_always()) && !g.fullscreen; }
+bool tabbar_longhorn() { return g.header != nullptr; }
+int tabbar_height() { return tabbar_longhorn() ? 25 : 26; }
+
+// the tabs' places for the bar's width w
+void tab_layout(int w)
+{
+    bool lh = tabbar_longhorn();
+    int n = (int)g.tabs.size();
+    int x0 = lh ? 0 : 2, newtab_w = lh ? 24 : 28, max_w = lh ? 200 : 250, min_w = 100;
+    int room = std::max(0, w - x0 - newtab_w - 4);
+    int tw = n ? std::max(min_w, std::min(max_w, (room + n - 1) / n)) : max_w;
+    if (n && tw * n - (n - 1) > room) tw = std::max(40, (room + n - 1) / n);
+    tbar.boxes.assign((size_t)n, TabBox());
+    int x = x0;
+    for (int i = 0; i < n; i++) {
+        bool sel = g.tabs[(size_t)i] == g.active;
+        RECT r = lh ? RECT{ x, 0, x + tw, 23 } : sel ? RECT{ x, 2, x + tw, 26 } : RECT{ x, 4, x + tw, 25 };
+        tbar.boxes[(size_t)i].r = r;
+        if (sel) {   // the close button: 16 px, 3 px from the tab's right edge, in the middle of its text's rows
+            int cy = lh ? 11 : 14;
+            tbar.boxes[(size_t)i].close = { r.right - 3 - 16, cy - 8, r.right - 3, cy + 8 };
+        }
+        x += tw - 1;   // (the next tab overlaps its edge)
+    }
+    x += 3;
+    tbar.newtab = lh ? RECT{ x, 2, x + newtab_w - 2, 21 } : RECT{ x, 4, x + newtab_w, 25 };
+}
+
+// over a 32 bpp DIB's pixels: a rectangle of colour c (0xRRGGBB) at alpha a, clipped to the bitmap
+struct Pixels {
+    uint32_t* px;
+    int w, h;
+    void blend(int x0, int y0, int x1, int y1, uint32_t c, double a)
+    {
+        x0 = std::max(0, x0); y0 = std::max(0, y0); x1 = std::min(w, x1); y1 = std::min(h, y1);
+        int r = c >> 16 & 255, gr = c >> 8 & 255, b = c & 255;
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) {
+                uint32_t& p = px[(size_t)y * w + x];
+                int pr = p >> 16 & 255, pg = p >> 8 & 255, pb = p & 255;
+                pr += (int)lround((r - pr) * a); pg += (int)lround((gr - pg) * a); pb += (int)lround((b - pb) * a);
+                p = 0xff000000u | (uint32_t)pr << 16 | (uint32_t)pg << 8 | (uint32_t)pb;
+            }
+    }
+    uint32_t at(int x, int y) const { return x >= 0 && y >= 0 && x < w && y < h ? px[(size_t)y * w + x] & 0xffffff : 0; }
+};
+
+// a vertical gradient of colour c from alpha a0 to a1 over rows y0..y1
+void gradient(Pixels& p, int x0, int y0, int x1, int y1, uint32_t c0, double a0, uint32_t c1, double a1)
+{
+    for (int y = y0; y < y1; y++) {
+        double t = y1 - y0 > 1 ? (double)(y - y0) / (y1 - y0 - 1) : 0;
+        int r = (int)lround((c0 >> 16 & 255) * (1 - t) + (c1 >> 16 & 255) * t);
+        int gr = (int)lround((c0 >> 8 & 255) * (1 - t) + (c1 >> 8 & 255) * t);
+        int b = (int)lround((c0 & 255) * (1 - t) + (c1 & 255) * t);
+        p.blend(x0, y, x1, y + 1, (uint32_t)r << 16 | (uint32_t)gr << 8 | (uint32_t)b, a0 * (1 - t) + a1 * t);
+    }
+}
+
+// the Longhorn tab: the concept's glossy tab (the longhorn section's .tab-background)
+void paint_lh_tab(Pixels& p, const RECT& r, bool sel, bool hot)
+{
+    int x0 = r.left, x1 = r.right, y0 = r.top, y1 = r.bottom, mid = (y0 + y1) / 2;
+    if (sel) {
+        gradient(p, x0 + 1, y0 + 1, x1 - 1, mid, 0xfbf9f7, .97, 0xf4f0ed, .95);
+        gradient(p, x0 + 1, mid, x1 - 1, y1, 0xe0dbd7, .95, 0xd8d3d0, .95);
+    } else if (hot) {
+        gradient(p, x0 + 1, y0 + 1, x1 - 1, mid, 0xffffff, .55, 0xffffff, .40);
+        gradient(p, x0 + 1, mid, x1 - 1, y1, 0xffffff, .24, 0xffffff, .16);
+    } else {
+        gradient(p, x0 + 1, y0 + 1, x1 - 1, mid, 0xffffff, .34, 0xffffff, .22);
+        gradient(p, x0 + 1, mid, x1 - 1, y1, 0xffffff, .06, 0x000000, .02);
+    }
+    // the light inner edge (left and top; the right one fainter), the dark outer one with 2 px corners, no lower edge
+    p.blend(x0 + 1, y0 + 1, x1 - 1, y0 + 2, 0xffffff, sel ? 1 : .55);
+    p.blend(x0 + 1, y0 + 2, x0 + 2, y1, 0xffffff, sel ? 1 : .55);
+    p.blend(x1 - 2, y0 + 2, x1 - 1, y1, 0xffffff, sel ? .6 : .3);
+    p.blend(x0 + 2, y0, x1 - 2, y0 + 1, 0x000000, .36);
+    p.blend(x0, y0 + 2, x0 + 1, y1, 0x000000, .36);
+    p.blend(x1 - 1, y0 + 2, x1, y1, 0x000000, .36);
+    p.blend(x0 + 1, y0 + 1, x0 + 2, y0 + 2, 0x000000, .36);
+    p.blend(x1 - 2, y0 + 1, x1 - 1, y0 + 2, 0x000000, .36);
+}
+
+// the XP tab: the style's Tab.TABITEM, or classic Windows' tab control's raised edges
+void paint_xp_tab(HDC dc, const RECT& r, bool sel, bool hot)
+{
+    if (tbar.theme) {
+        RECT d = r;
+        if (sel) d.bottom += 6;   // (the selected tab's lower edge falls below the bar: joined to what is under it)
+        DrawThemeBackground(tbar.theme, dc, TABP_TABITEM, sel ? TIS_SELECTED : hot ? TIS_HOT : TIS_NORMAL, &d, &r);
+        return;
+    }
+    FillRect(dc, &r, GetSysColorBrush(COLOR_3DFACE));
+    HPEN light = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DHILIGHT)), dark = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DDKSHADOW)),
+         shadow = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DSHADOW));
+    HGDIOBJ o = SelectObject(dc, light);
+    MoveToEx(dc, r.left, r.bottom, nullptr); LineTo(dc, r.left, r.top + 2); LineTo(dc, r.left + 2, r.top); LineTo(dc, r.right - 2, r.top);
+    SelectObject(dc, dark);
+    MoveToEx(dc, r.right - 2, r.top + 1, nullptr); LineTo(dc, r.right - 1, r.top + 2); LineTo(dc, r.right - 1, r.bottom);
+    SelectObject(dc, shadow);
+    MoveToEx(dc, r.right - 2, r.top + 2, nullptr); LineTo(dc, r.right - 2, r.bottom);
+    SelectObject(dc, o);
+    DeleteObject(light); DeleteObject(dark); DeleteObject(shadow);
+}
+
+// the close button's cross (8 x 8, two pixels thick) in a 16 px box; hot: on a red square, white (mupf's drawing)
+void paint_close(HDC dc, const RECT& b, bool hot, bool down)
+{
+    COLORREF ink = RGB(90, 90, 90);
+    if (hot || down) {
+        HBRUSH red = CreateSolidBrush(down ? RGB(160, 40, 30) : RGB(200, 60, 45));
+        RECT f = { b.left + 1, b.top + 1, b.right - 1, b.bottom - 1 };
+        FillRect(dc, &f, red);
+        DeleteObject(red);
+        ink = RGB(255, 255, 255);
+    }
+    HPEN pen = CreatePen(PS_SOLID, 1, ink);
+    HGDIOBJ o = SelectObject(dc, pen);
+    int cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+    for (int d = -1; d <= 0; d++) {
+        MoveToEx(dc, cx - 4 + d + 1, cy - 4, nullptr); LineTo(dc, cx + 4 + d + 1, cy + 4);
+        MoveToEx(dc, cx + 3 + d + 1, cy - 4, nullptr); LineTo(dc, cx - 5 + d + 1, cy + 4);
+    }
+    SelectObject(dc, o);
+    DeleteObject(pen);
+}
+
+void trace_tabbar()
+{
+    if (!g.trace || !tbar.wnd || !IsWindowVisible(tbar.wnd)) return;
+    std::string s;
+    char b[96];
+    for (size_t i = 0; i < tbar.boxes.size() && i < g.tabs.size(); i++) {
+        POINT c = { (tbar.boxes[i].r.left + tbar.boxes[i].r.right) / 2, (tbar.boxes[i].r.top + tbar.boxes[i].r.bottom) / 2 };
+        ClientToScreen(tbar.wnd, &c);
+        snprintf(b, sizeof b, "%s%zu %d,%d%s", s.empty() ? "" : " | ", i + 1, (int)c.x, (int)c.y, g.tabs[i] == g.active ? " active" : "");
+        s += b;
+        s += " " + tab_label(g.tabs[i]);
+        if (g.tabs[i] == g.active) {
+            POINT x = { (tbar.boxes[i].close.left + tbar.boxes[i].close.right) / 2, (tbar.boxes[i].close.top + tbar.boxes[i].close.bottom) / 2 };
+            ClientToScreen(tbar.wnd, &x);
+            snprintf(b, sizeof b, " close %d,%d", (int)x.x, (int)x.y);
+            s += b;
+        }
+    }
+    POINT nt = { (tbar.newtab.left + tbar.newtab.right) / 2, (tbar.newtab.top + tbar.newtab.bottom) / 2 };
+    ClientToScreen(tbar.wnd, &nt);
+    snprintf(b, sizeof b, " | new %d,%d", (int)nt.x, (int)nt.y);
+    s += b;
+    if (s != tbar.traced) { tbar.traced = s; trace("tabs %s", s.c_str()); }
+}
+
+void paint_tabbar(HDC wdc)
+{
+    RECT rc;
+    GetClientRect(tbar.wnd, &rc);
+    int w = rc.right, h = rc.bottom;
+    if (w <= 0 || h <= 0) return;
+    tab_layout(w);
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP bm = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bm) return;
+    HDC dc = CreateCompatibleDC(wdc);
+    HGDIOBJ obm = SelectObject(dc, bm);
+    Pixels p = { (uint32_t*)bits, w, h };
+    bool lh = tabbar_longhorn();
+    if (lh) {
+        HBRUSH cb = CreateSolidBrush(GetSysColor(COLOR_ACTIVECAPTION));
+        FillRect(dc, &rc, cb);
+        DeleteObject(cb);
+    }
+    else FillRect(dc, &rc, GetSysColorBrush(COLOR_3DFACE));
+    if (!lh && !tbar.theme && IsThemeActive()) tbar.theme = OpenThemeData(tbar.wnd, L"Tab");
+    int sel = -1;
+    // the tabs behind the selected one, left to right; the selected one last, over its neighbours' edges
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < tbar.boxes.size(); i++) {
+            bool s = g.tabs[i] == g.active;
+            if (s != (pass == 1)) continue;
+            if (s) sel = (int)i;
+            const RECT& r = tbar.boxes[i].r;
+            if (lh) paint_lh_tab(p, r, s, tbar.hot == (int)i);
+            else {
+                if (s && !tbar.theme) {   // classic: the line the selected tab stands on, under the others
+                    RECT line = { 0, h - 1, w, h };
+                    FillRect(dc, &line, GetSysColorBrush(COLOR_3DHILIGHT));
+                }
+                paint_xp_tab(dc, r, s, tbar.hot == (int)i);
+            }
+        }
+    if (!lh && tbar.theme && sel >= 0) {
+        // the line under the tabs: the selected tab's side edge colour (as lhde-firefox's xp-tab-line), the tab over it
+        const RECT& r = tbar.boxes[(size_t)sel].r;
+        uint32_t edge = p.at(r.left, (r.top + r.bottom) / 2);
+        p.blend(0, h - 1, r.left, h, edge, 1);
+        p.blend(r.right, h - 1, w, h, edge, 1);
+    }
+    if (lh) {   // the line the content starts below: white at 40%, then the shadow
+        p.blend(0, h - 2, w, h - 1, 0xffffff, .4);
+        COLORREF sh = GetSysColor(COLOR_3DSHADOW);
+        p.blend(0, h - 1, w, h, (uint32_t)GetRValue(sh) << 16 | (uint32_t)GetGValue(sh) << 8 | GetBValue(sh), 1);
+        if (tbar.hot == NEW_HOT) p.blend(tbar.newtab.left, tbar.newtab.top, tbar.newtab.right, tbar.newtab.bottom, 0xffffff, tbar.pressed_new ? .2 : .35);
+    } else if (tbar.theme) {
+        DrawThemeBackground(tbar.theme, dc, TABP_TABITEM, tbar.hot == NEW_HOT ? TIS_HOT : TIS_NORMAL, &tbar.newtab, nullptr);
+    } else paint_xp_tab(dc, tbar.newtab, false, false);
+    // the new tab button's "+" (mupf's), 9 px across
+    {
+        HPEN pen = CreatePen(PS_SOLID, 1, lh ? RGB(0x45, 0x40, 0x3d) : GetSysColor(COLOR_BTNTEXT));
+        HGDIOBJ o = SelectObject(dc, pen);
+        int cx = (tbar.newtab.left + tbar.newtab.right) / 2, cy = (tbar.newtab.top + tbar.newtab.bottom) / 2 + (lh ? 0 : 1);
+        for (int d = 0; d < 2; d++) {
+            MoveToEx(dc, cx - 4, cy - 1 + d, nullptr); LineTo(dc, cx + 5, cy - 1 + d);
+            MoveToEx(dc, cx - 1 + d, cy - 5, nullptr); LineTo(dc, cx - 1 + d, cy + 4);
+        }
+        SelectObject(dc, o);
+        DeleteObject(pen);
+    }
+    // the labels: the file's icon (16 px), the name to the close button or the edge
+    HGDIOBJ of = SelectObject(dc, g.font ? (HGDIOBJ)g.font : GetStockObject(DEFAULT_GUI_FONT));
+    SetBkMode(dc, TRANSPARENT);
+    for (size_t i = 0; i < tbar.boxes.size(); i++) {
+        Doc* d = g.tabs[i];
+        bool s = d == g.active;
+        const RECT& r = tbar.boxes[i].r;
+        int dy = !lh && !s ? 1 : 0;   // (an unselected XP tab's text a row lower: Firefox's padding-top 2 on a tab 3 rows shorter)
+        int top = lh ? r.top : r.top + (s ? 0 : -2), bottom = lh ? r.bottom : r.top + (s ? 24 : 22);
+        int x = r.left + 6;
+        std::string key = d->source.empty() ? d->path : d->source;
+        if (!key.empty()) {
+            if (d->icon_for != key) {
+                if (d->icon) DestroyIcon(d->icon);
+                d->icon = shell::icon_for(key, 16);
+                d->icon_for = key;
+            }
+            if (d->icon) DrawIconEx(dc, x, (top + bottom) / 2 - 8 + dy, d->icon, 16, 16, 0, nullptr, DI_NORMAL);
+            x += 16 + (lh ? 5 : 3);
+        }
+        RECT t = { x, top + dy, (s ? tbar.boxes[i].close.left : r.right) - 3, bottom + dy };
+        SetTextColor(dc, lh ? RGB(0x45, 0x40, 0x3d) : GetSysColor(COLOR_BTNTEXT));
+        std::u16string label = W(tab_label(d));
+        DrawTextW(dc, (LPCWSTR)label.c_str(), (int)label.size(), &t, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        if (s) paint_close(dc, tbar.boxes[i].close, tbar.hot == (int)i && tbar.hot_close, tbar.pressed_close == (int)i);
+    }
+    SelectObject(dc, of);
+    BitBlt(wdc, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, obm);
+    DeleteDC(dc);
+    DeleteObject(bm);
+    trace_tabbar();
+}
+
+// what is at (x, y) of the bar: a tab (its index; *close on its close button), NEW_HOT, or -1
+int tab_hit(POINT pt, bool* close)
+{
+    *close = false;
+    if (PtInRect(&tbar.newtab, pt)) return NEW_HOT;
+    // the selected tab first (it lies over its neighbours' edges)
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < tbar.boxes.size() && i < g.tabs.size(); i++) {
+            if ((g.tabs[i] == g.active) != (pass == 0)) continue;
+            RECT r = tbar.boxes[i].r;
+            r.bottom = std::max(r.bottom, (LONG)tabbar_height());
+            if (!PtInRect(&r, pt)) continue;
+            *close = g.tabs[i] == g.active && PtInRect(&tbar.boxes[i].close, pt);
+            return (int)i;
+        }
+    return -1;
+}
+
+LRESULT CALLBACK tabbar_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
+    bool close = false;
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        paint_tabbar(dc);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        int hit = tab_hit(pt, &close);
+        if (hit != tbar.hot || close != tbar.hot_close) {
+            tbar.hot = hit;
+            tbar.hot_close = close;
+            InvalidateRect(h, nullptr, FALSE);
+            TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE, h, 0 };
+            TrackMouseEvent(&t);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        if (tbar.hot != -1) { tbar.hot = -1; tbar.hot_close = false; InvalidateRect(h, nullptr, FALSE); }
+        return 0;
+    case WM_LBUTTONDOWN: {
+        int hit = tab_hit(pt, &close);
+        if (hit == NEW_HOT) { tbar.pressed_new = true; SetCapture(h); }
+        else if (hit >= 0 && close) { tbar.pressed_close = hit; SetCapture(h); }
+        else if (hit >= 0) { activate(g.tabs[(size_t)hit]); SetFocus(g.view); }   // (on the press, as IE7's and Firefox's)
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        int hit = tab_hit(pt, &close);
+        bool was_new = tbar.pressed_new;
+        int was_close = tbar.pressed_close;
+        tbar.pressed_new = false;
+        tbar.pressed_close = -1;
+        if (GetCapture() == h) ReleaseCapture();
+        InvalidateRect(h, nullptr, FALSE);
+        if (was_new && hit == NEW_HOT) { trace("tabbar new"); command(CMD_NEW_TAB); }
+        else if (was_close >= 0 && hit == was_close && close && (size_t)hit < g.tabs.size()) {
+            trace("tabbar close %d", hit + 1);
+            close_tab(g.tabs[(size_t)hit]);
+        }
+        return 0;
+    }
+    case WM_LBUTTONDBLCLK:   // the empty row: a new tab (Firefox's)
+        if (tab_hit(pt, &close) == -1) command(CMD_NEW_TAB);
+        return 0;
+    case WM_MBUTTONUP: {     // a middle click closes a tab (IE7's and Firefox's)
+        int hit = tab_hit(pt, &close);
+        if (hit >= 0 && hit != NEW_HOT && (size_t)hit < g.tabs.size()) close_tab(g.tabs[(size_t)hit]);
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if (tbar.pressed_new || tbar.pressed_close >= 0) { tbar.pressed_new = false; tbar.pressed_close = -1; InvalidateRect(h, nullptr, FALSE); }
+        return 0;
+    case WM_THEMECHANGED:
+        if (tbar.theme) { CloseThemeData(tbar.theme); tbar.theme = nullptr; }
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+void make_tabbar()
+{
+    WNDCLASSW tc = {};
+    tc.lpfnWndProc = tabbar_proc;
+    tc.style = CS_DBLCLKS;
+    tc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW);
+    tc.lpszClassName = L"mupf_tabs";
+    RegisterClassW(&tc);
+    tbar.wnd = CreateWindowExW(0, L"mupf_tabs", nullptr, WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 10, 10, g.wnd, (HMENU)(INT_PTR)TAB_ID,
+                             nullptr, nullptr);
+}
+
+// the tabs or their labels changed: the bar drawn again (shown or hidden: layout_chrome)
+void tabs_changed()
+{
+    if (!tbar.wnd) return;
+    if (tabbar_shown() != (IsWindowVisible(tbar.wnd) != FALSE)) layout_chrome();
+    InvalidateRect(tbar.wnd, nullptr, FALSE);
+}
+
 void locate_toc();
 
 void command(int id)
 {
     switch (id) {
-    case CMD_OPEN: open_dialog(); break;
-    case CMD_CLOSE: stop_compile(); close_doc(); doc->path.clear(); update_title(); break;
+    case CMD_OPEN: open_dialog(false); break;
+    case CMD_NEW_TAB: open_dialog(true); break;
+    case CMD_NEXT_TAB: cycle_tab(1); break;
+    case CMD_PREV_TAB: cycle_tab(-1); break;
+    case CMD_CLOSE: close_tab(g.active); break;
     case CMD_PROPERTIES:
         if (doc->opened) shell::properties(g.wnd, { doc->source.empty() ? doc->path : doc->source });
         break;
@@ -1957,8 +2568,9 @@ void apply_font()
     ncm.cbSize = sizeof ncm;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
     g.font = CreateFontIndirectW(&ncm.lfMessageFont);
-    for (HWND h : { doc->tree, g.find_edit })
-        if (h) SendMessageW(h, WM_SETFONT, (WPARAM)g.font, TRUE);
+    if (g.find_edit) SendMessageW(g.find_edit, WM_SETFONT, (WPARAM)g.font, TRUE);
+    for (Doc* d : g.tabs)
+        if (d->tree) SendMessageW(d->tree, WM_SETFONT, (WPARAM)g.font, TRUE);
     // the status bar the style's status font, as the Explorer's (its page part and the page edit too)
     HFONT sf = CreateFontIndirectW(&ncm.lfStatusFont);
     for (HWND h : { g.status, g.page_edit })
@@ -1971,16 +2583,18 @@ void apply_font()
 // Markdown file out again
 void apply_md_font()
 {
-    if (!doc->eng) return;
     NONCLIENTMETRICSW ncm = {};
     ncm.cbSize = sizeof ncm;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
     FontFiles f = ui_font_files(WuxUtf8(ncm.lfMessageFont.lfFaceName));
     if (f == g.md_font) return;
     g.md_font = f;
-    doc->eng->set_font(f);
     trace("markdown font %s", f.family.empty() ? "(sans-serif)" : f.family.c_str());
-    if (doc->markdown && doc->opened) reload_doc();
+    for (Doc* d : g.tabs) {
+        if (!d->eng) continue;
+        d->eng->set_font(f);
+        if (d->markdown && d->opened) with_doc(d, [] { reload_doc(); });
+    }
 }
 
 // ---- the status bar's page part ----------------------------------------------------------------------------------------
@@ -2460,6 +3074,7 @@ bool locate_enabled() { return doc->opened && doc->toc_at >= 0 && doc->toc_sel !
 
 void update_locate()
 {
+    if (!fg()) return;
     static int traced = -1;
     int on = locate_enabled();
     if (on != traced) trace("locate %s", (traced = on) ? "on" : "off");
@@ -2468,7 +3083,7 @@ void update_locate()
 
 void update_header()
 {
-    if (!g.header) return;
+    if (!g.header || !fg()) return;
     if (!doc->opened) {
         if (!g.crumbs_for.empty()) { g.crumbs_for.clear(); shell::lhheader::set_crumbs({}); }
         return;
@@ -2680,6 +3295,20 @@ void layout_chrome()
         GetWindowRect(g.toolbar, &t);
         top += t.bottom - t.top;
     }
+    // the tab bar: under the toolbar (Firefox 4's on XP: the tabs over the page), under the Longhorn header's menu band
+    // (Firefox's Longhorn navigation: the tabs under the band, over the page)
+    if (tbar.wnd) {
+        bool shown = tabbar_shown();
+        if (shown) {
+            int th = tabbar_height();
+            MoveWindow(tbar.wnd, 0, top, rc.right, th, TRUE);
+            top += th;
+            static int traced = -1;
+            if (th != traced) trace("tabbar %d rows", traced = th);
+        }
+        ShowWindow(tbar.wnd, shown ? SW_SHOWNA : SW_HIDE);
+        InvalidateRect(tbar.wnd, nullptr, FALSE);
+    }
     if (sb) {
         SendMessageW(g.status, WM_SIZE, 0, 0);
         RECT s;
@@ -2703,13 +3332,14 @@ void layout_chrome()
     }
     int left = 0;
     bool pane = g.show_toc && !g.fullscreen;
-    ShowWindow(doc->tree, pane ? SW_SHOW : SW_HIDE);
+    for (Doc* d : g.tabs) if (d != g.active && d->tree) ShowWindow(d->tree, SW_HIDE);   // (the active tab's pane alone)
+    ShowWindow(g.active->tree, pane ? SW_SHOW : SW_HIDE);
     if (pane) {
         int w = std::max(PANE_MIN, std::min(g.toc_w, (int)rc.right - PANE_MIN));
         g.pane = { 0, top, w, bottom };
         g.pane_close = { w - 4 - 16, top + (PANE_TITLE - 14) / 2, w - 4, top + (PANE_TITLE - 14) / 2 + 14 };
         g.pane_locate = { g.pane_close.left - 4 - 18, top + (PANE_TITLE - 18) / 2, g.pane_close.left - 4, top + (PANE_TITLE - 18) / 2 + 18 };
-        MoveWindow(doc->tree, 0, top + PANE_TITLE, w, std::max(1, bottom - top - PANE_TITLE), TRUE);
+        MoveWindow(g.active->tree, 0, top + PANE_TITLE, w, std::max(1, bottom - top - PANE_TITLE), TRUE);
         left = w + SPLITTER;
     } else g.pane = g.pane_close = g.pane_locate = {};
     InvalidateRect(g.wnd, nullptr, TRUE);
@@ -3252,8 +3882,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
     }
     case WM_ENGINE:
-        on_engine();
-        update_toolbar();
+        if (g.active && (int)wp == g.active->id) {   // (another tab's events wait in its engine until it is activated)
+            on_engine();
+            update_toolbar();
+        }
         return 0;
     case WM_TOC_SYNC:
         if (doc->tree) {
@@ -3266,11 +3898,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_TIMER:
-        if (wp == TIMER_RELOAD) {
-            KillTimer(hwnd, TIMER_RELOAD);
-            long long stamp = file_stamp(doc->path);
-            if (doc->reload && doc->reload_tries > 0) reload_doc();   // a read that failed: again
-            else if (stamp != -1 && stamp != doc->file_stamp) reload_doc();
+        if (wp > TIMER_RELOAD) {   // a tab's file written (its own timer: TIMER_RELOAD + its id)
+            KillTimer(hwnd, wp);
+            Doc* d = doc_by_id((int)(wp - TIMER_RELOAD));
+            if (d) with_doc(d, [] {
+                long long stamp = file_stamp(doc->path);
+                if (doc->reload && doc->reload_tries > 0) reload_doc();   // a read that failed: again
+                else if (stamp != -1 && stamp != doc->file_stamp) reload_doc();
+            });
             return 0;
         }
         break;
@@ -3287,9 +3922,15 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         InvalidateRect(g.view, nullptr, FALSE);
         break;
     case WM_DROPFILES: {
+        // the first file dropped in the active tab, the others in tabs of their own behind it
         HDROP drop = (HDROP)wp;
         WCHAR file[4096];
-        if (DragQueryFileW(drop, 0, file, sizeof file / sizeof file[0])) open_file(WuxUtf8(file));
+        UINT n = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+        for (UINT i = 0; i < n; i++)
+            if (DragQueryFileW(drop, i, file, sizeof file / sizeof file[0])) {
+                if (i == 0) open_file(WuxUtf8(file));
+                else open_tab(WuxUtf8(file), false);
+            }
         DragFinish(drop);
         return 0;
     }
@@ -3305,10 +3946,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 void usage(FILE* f)
 {
-    fputs("usage: mupf [FILE]\n"
+    fputs("usage: mupf [FILE...]\n"
           "  A PDF, XPS, EPUB, CBZ, FB2 or MOBI document, or a Markdown file (.md), drawn by mupdf; a Typst (.typ) or LaTeX (.tex)\n"
           "  source shown as the PDF that typst watch or latexmk -pvc makes of it, again on every save. The file is followed: a\n"
-          "  write shows it again. MUPF_TRACE=1 prints what is opened, shown and rendered on stdout.\n", f);
+          "  write shows it again. Several files: a tab each, the first shown. MUPF_TRACE=1 prints what is opened, shown and\n"
+          "  rendered on stdout.\n", f);
 }
 
 }   // namespace
@@ -3329,9 +3971,8 @@ int main(int argc, char** argv)
     g.res = WuxLoadResources(mupf_res_start, (size_t)(mupf_res_end - mupf_res_start));
     g.accel = LoadAcceleratorsW(g.res, MAKEINTRESOURCEW(IDA_MAIN));
     g.menu = LoadMenuW(g.res, MAKEINTRESOURCEW(IDM_MAIN));
-    g.active = doc = new Doc;
+    g.active = doc = new_doc(nullptr);   // the first tab (load_state gives it the layout and zoom remembered)
     g.tabs.push_back(doc);
-    doc->cache = new Cache(CACHE_BUDGET);
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wnd_proc;
@@ -3358,15 +3999,13 @@ int main(int argc, char** argv)
     status_base = (WNDPROC)SetWindowLongPtrW(g.status, GWLP_WNDPROC, (LONG_PTR)status_proc);
     g.view = CreateWindowExW(WS_EX_CLIENTEDGE, L"mupf_view", nullptr, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP,
                              0, 0, 10, 10, g.wnd, (HMENU)(INT_PTR)ID_VIEW, nullptr, nullptr);
-    doc->tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, nullptr,
-                             WS_CHILD | WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
-                             0, 0, 10, 10, g.wnd, (HMENU)(INT_PTR)ID_TREE, nullptr, nullptr);
+    init_doc(doc);
+    make_tabbar();
     g.errors = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr, WS_CHILD | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY |
                                ES_AUTOVSCROLL | ES_AUTOHSCROLL, 0, 0, 10, 10, g.wnd, (HMENU)(INT_PTR)ID_ERRORS, nullptr, nullptr);
     SendMessageW(g.errors, WM_SETFONT, (WPARAM)GetStockObject(ANSI_FIXED_FONT), FALSE);   // (typst's carets line up)
     apply_font();
     DragAcceptFiles(g.wnd, TRUE);
-    doc->eng = new Engine(engine_notify, nullptr);
     apply_md_font();
     sync_header();
     layout_chrome();
@@ -3377,7 +4016,11 @@ int main(int argc, char** argv)
     UpdateWindow(g.wnd);
     SetFocus(g.view);
     trace("mapped");
-    if (!args.empty()) open_file(args[0]);
+    // `mupf a.pdf b.pdf`: a tab each, the first shown
+    for (size_t i = 0; i < args.size(); i++) {
+        if (i == 0) open_file(args[0]);
+        else open_tab(args[i], false);
+    }
 
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -3392,14 +4035,23 @@ int main(int argc, char** argv)
         // and does not open the menu bar when it is released (an accelerator's key never reaches it)
         if (m.message == WM_SYSKEYDOWN && (m.wParam == VK_LEFT || m.wParam == VK_RIGHT) && (HIWORD(m.lParam) & KF_ALTDOWN))
             command(m.wParam == VK_LEFT ? CMD_BACK : CMD_FORWARD);
-        else if (TranslateAcceleratorW(g.wnd, g.accel, &m)) continue;
+        // Alt+1 .. Alt+8 the tab of that number, Alt+9 the last (Firefox's on Linux): DefWindowProc sees the key too (Alt
+        // not alone), but no WM_SYSCHAR is made of it (a menu mnemonic looked for, a beep)
+        else if (m.message == WM_SYSKEYDOWN && m.wParam >= '1' && m.wParam <= '9' && (HIWORD(m.lParam) & KF_ALTDOWN) &&
+                 GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0) {
+            size_t n = g.tabs.size(), i = m.wParam == '9' ? n - 1 : (size_t)(m.wParam - '1');
+            if (i < n) activate(g.tabs[i]);
+            DispatchMessageW(&m);
+            continue;
+        } else if (TranslateAcceleratorW(g.wnd, g.accel, &m)) continue;
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
-    stop_compile();   // (the compiler and its directory)
-    delete doc->eng;   // ends the thread, an abandoned render with it
-    doc->eng = nullptr;
-    delete doc->cache;
+    for (Doc* d : g.tabs) {
+        with_doc(d, [] { stop_compile(); });   // (the compiler and its directory)
+        delete d->eng;   // ends the thread, an abandoned render with it
+        delete d->cache;
+    }
     trace("exit");
     return 0;
 }

@@ -1237,7 +1237,7 @@ until the new file is in, so it does not flash; a file caught half written is re
 then the status bar says it could not be read, the old pages staying until the next write.
 
 **Typst and LaTeX sources**: `mupf paper.typ` runs `typst watch paper.typ` itself (typst found on PATH when mupf runs; without
-it the status bar says so) into `~/.local/state/lhde/mupf-PID/paper.pdf`, shows that PDF and opens it again after every
+it the status bar says so) into `~/.local/state/lhde/mupf-PID-N/paper.pdf` (N the tab's number), shows that PDF and opens it again after every
 compile that succeeds, so a text editor and mupf beside it are a writing environment: a save is on screen about 0.2 s later
 for a few pages. A compile that fails shows typst's diagnostics in a pane under the pages (the message, the file, line and
 column, the line with a caret under the place) and says so in the status bar ("typst: compiled with errors (the last good
@@ -1248,6 +1248,25 @@ are the source's name. The compiler ends when mupf exits, closes the file or ope
 removed with it (one left by a mupf that was killed is removed the next time a source is shown). `text/x-typst` is
 mupf's by lhde's defaults (it is in no role); `.tex` stays with the editor (mupf does not claim it: a claimant would win
 over the editor that `text/plain` has where nothing names `text/x-tex`), so `mupf paper.tex` is typed.
+
+**Tabs**: several documents in one window, a tab each, in the idiom of IE7 and Firefox on XP. `mupf a.pdf b.pdf` opens both,
+the first shown; File > Open in New Tab (Ctrl+T, or the tab bar's `+` button, or a double click on the empty part of the
+row) opens the Open dialog into a new tab; files dropped on the window open the first in the tab shown and the others in
+tabs of their own. Each tab is a document of its own with its own MuPDF thread, page layout and zoom, place, history (Back
+and Forward), search and Contents pane (the pane shows the tab's; its branches stay as they were left), and the window's
+title, the header's crumbs, the status bar and the compiler's pane are the tab's shown. A tab not shown does nothing: its
+document is opened, and its pages drawn, when it is first shown, and the pages kept drawn are the window's 64 MB across
+the tabs, a tab in the background losing its own first. Ctrl+Tab and Ctrl+Shift+Tab (Ctrl+Page Down and Page Up) go to
+the next and previous tab, Alt+1 .. Alt+8 to that tab and Alt+9 to the last (Firefox's on Linux: Ctrl+digits are the zoom
+and the layouts here); Ctrl+W, Ctrl+F4, the close button on the active tab or a middle click on a tab close it (the next
+tab to the right shown), the last tab's closing closes its document and leaves the window. The tab bar is hidden with
+one tab (IE7's) unless flxp.ini says `mupf_tabs = always`. Under the XP themes it lies under the toolbar and is Firefox 4's
+on XP as lhde's Firefox has it (share/firefox/userChrome.css.in, the xp section): a 26-row row, the tabs 100 to 250 px wide
+from the style's Tab.TABITEM (classic: Windows' tab control), the selected one 24 rows and joined to the pages, the others
+21; under the Longhorn header it lies under the menu band and is lhde's Firefox's Longhorn navigation (its longhorn section):
+23-row glossy tabs with 2 px corners, at most 200 px, the selected one near white, over the caption's colour, the 2-row
+line the content starts below. The close button's cross and the `+` are mupf's drawings. `mupf FILE` from the Explorer
+opens a window of its own, as before (one window taking the others' files is a later question).
 
 A password-protected document asks for its password (Acrobat 6's Password dialog: "'NAME' is protected. Please enter a
 Document Open Password.", again after a wrong one; Cancel leaves the window empty). There is no printing, no text selection
@@ -1268,7 +1287,9 @@ arrows and number, from the window's top left), `pagenav next`, `page edit`, `to
 TITLE` (`toc follows INDEX TITLE (shown INDEX TITLE)` when a branch above it is closed), `toc expanded TITLE`, `toc
 collapsed TITLE`, `toc located INDEX TITLE`, `locate on` / `off` (Locate in Contents has somewhere to go), `locatebutton X
 Y`, `layoutbar X,Y[*][-] ...` (the status bar's five layout buttons from the window's top left, `*` pressed, `-` greyed),
-`layoutbar press N`, `header N rows`, `rebar N rows`, `large header on`, `find box header`, `crumbs A > B > Page 1 of 2`, `header go KEY`),
+`layoutbar press N`, `tabbar N rows`, `tabs 1 X,Y [active] LABEL [close X,Y] | 2 ... | new X,Y` (the tab bar's tabs, their
+middles in root coordinates, the active one's close button, the new tab button), `tab N of M LABEL` (a tab shown), `tab
+closed N, M left`, `tabbar new`, `tabbar close N`, `header N rows`, `rebar N rows`, `large header on`, `find box header`, `crumbs A > B > Page 1 of 2`, `header go KEY`),
 for scripts.
 
 ## File types and programs (lhde-mime)

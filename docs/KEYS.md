@@ -146,7 +146,11 @@ down (less a line) and "the first / last page" its top and bottom.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+O, Ctrl+W, Ctrl+D, Ctrl+Q | open, close the document, Document Properties, exit |
+| Ctrl+O, Ctrl+D, Ctrl+Q | open (in the tab shown), Document Properties, exit |
+| Ctrl+T | open in a new tab (the Open dialog) |
+| Ctrl+W, Ctrl+F4 | close the tab (the last one: its document) |
+| Ctrl+Tab, Ctrl+Shift+Tab; Ctrl+Page Down, Ctrl+Page Up | the next / previous tab |
+| Alt+1 .. Alt+8, Alt+9 | that tab, the last tab (Firefox's on Linux) |
 | Page Up, Page Down | the previous / next page (with facing: pair) |
 | Left, Right | the previous / next page; scroll sideways when the page is wider than the window |
 | Up, Down; the wheel; Shift+wheel | scroll (the wheel: the system's wheel lines, three of 40 px; Shift+wheel across; Single Page: past the page's end to the next) |

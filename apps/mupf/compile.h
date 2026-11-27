@@ -16,7 +16,7 @@ public:
     static Kind kind_of(const std::string& path);           // by the file's extension: .typ, .tex
     static const char* program(Kind k);                     // "typst", "latexmk"
     static std::string find_program(const char* name);      // its path on PATH, "" when it is not there
-    // removes the directories PARENT/PREFIX<pid> of processes that are gone (a mupf killed before it could)
+    // removes the directories PARENT/PREFIX<pid> and PARENT/PREFIX<pid>-N of processes that are gone (a mupf killed before it could)
     static void sweep(const std::string& parent, const std::string& prefix);
 
     // what the compiler said, a compile at a time

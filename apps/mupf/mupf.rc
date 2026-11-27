@@ -9,7 +9,10 @@
  * choice (Acrobat 6 had none, mupdf has no layouts, and mupdf's digits are its count, 123g): Ctrl+6 .. Ctrl+9 in the menu's
  * order after Acrobat's zoom keys on Ctrl+0 .. Ctrl+2 (SumatraPDF, a later viewer with Acrobat's zoom keys, has its layouts
  * on Ctrl+6 .. Ctrl+8), Show Cover Page Ctrl+5 beside them; Locate in Contents Ctrl+Shift+L is mupf's (Ctrl+L is Full
- * Screen; a later Acrobat had no such command). The Go To Page dialog has notepad's Go To layout.
+ * Screen; a later Acrobat had no such command). The tabs' keys are IE7's and Firefox's: Ctrl+T a new tab (here through
+ * the Open dialog), Ctrl+W and Ctrl+F4 close it (the last tab: the document), Ctrl+Tab and Ctrl+Shift+Tab, Ctrl+Page Down
+ * and Ctrl+Page Up the next and previous one; Alt+1 .. Alt+9 (Firefox's on Linux; Ctrl+digits are the zoom and the
+ * layouts here) are mupf.cpp's message loop's. The Go To Page dialog has notepad's Go To layout.
  * Build: make apps/mupf/mupf.res (mingw windres; the .res is checked in); embedded by mupf.cpp.
  */
 #include <windows.h>
@@ -25,6 +28,7 @@ BEGIN
     POPUP "&File"
     BEGIN
         MENUITEM "&Open...\tCtrl+O", CMD_OPEN
+        MENUITEM "Open in New &Tab...\tCtrl+T", CMD_NEW_TAB
         MENUITEM "&Close\tCtrl+W", CMD_CLOSE
         MENUITEM "&Reload\tR", CMD_RELOAD
         MENUITEM SEPARATOR
@@ -87,7 +91,13 @@ END
 IDA_MAIN ACCELERATORS
 BEGIN
     "^O", CMD_OPEN
+    "^T", CMD_NEW_TAB
     "^W", CMD_CLOSE
+    VK_F4, CMD_CLOSE, VIRTKEY, CONTROL
+    VK_TAB, CMD_NEXT_TAB, VIRTKEY, CONTROL
+    VK_TAB, CMD_PREV_TAB, VIRTKEY, CONTROL, SHIFT
+    VK_NEXT, CMD_NEXT_TAB, VIRTKEY, CONTROL
+    VK_PRIOR, CMD_PREV_TAB, VIRTKEY, CONTROL
     "^D", CMD_PROPERTIES
     "^Q", CMD_EXIT
     "^F", CMD_FIND

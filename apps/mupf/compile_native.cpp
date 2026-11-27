@@ -90,7 +90,7 @@ void Compiler::sweep(const std::string& parent, const std::string& prefix)
         if (strncmp(e->d_name, prefix.c_str(), prefix.size())) continue;
         char* end = nullptr;
         long pid = strtol(e->d_name + prefix.size(), &end, 10);
-        if (pid <= 0 || *end || pid == (long)getpid()) continue;
+        if (pid <= 0 || (*end && *end != '-') || pid == (long)getpid()) continue;   // (PREFIX<pid> or PREFIX<pid>-N)
         if (kill((pid_t)pid, 0) != 0 && errno == ESRCH) gone.push_back(parent + "/" + e->d_name);
     }
     closedir(d);

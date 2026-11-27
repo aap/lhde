@@ -17,6 +17,9 @@
 #define CMD_PROPERTIES  1003
 #define CMD_EXIT        1004
 #define CMD_RELOAD      1005
+#define CMD_NEW_TAB     1006
+#define CMD_NEXT_TAB    1007
+#define CMD_PREV_TAB    1008
 #define CMD_FIND        1101
 #define CMD_FIND_NEXT   1102
 #define CMD_FIND_PREV   1103

@@ -238,9 +238,12 @@ the window; `tests/headless/luxshot.sh` is one) and into `tests/check.sh`.
   `shell::DirWatch` of the file's directory, so a write lays the page out again). A class menu and accelerators from its .rc, a
   comctl32 toolbar with an image list of its own glyphs and an Edit control over a separator (the Find box with a cue banner,
   subclassed for Return), a status bar with an owner-drawn part (`SBT_OWNERDRAW`, `WM_DRAWITEM`: the page navigation, the
-  status bar subclassed for its clicks, an Edit made over it for the number), a tree view in a pane with a splitter drawn by the frame, a view window with
-  scroll bars (Wine's user32 scroll bars, `SetScrollInfo` with `SIF_DISABLENOSCROLL`) drawing into its DIB section, a status
-  bar of three parts, dialogs from the .rc (Go To Page, Password), `GetOpenFileNameW`, `DragAcceptFiles`, `FlxpSetFullscreen`; from the
+  status bar subclassed for its clicks, an Edit made over it for the number; a second owner-drawn part of toggle buttons in
+  the style's `Toolbar` frames), a tree view in a pane with a splitter drawn by the frame (a tree a tab, the active tab's
+  shown), a view window with scroll bars (Wine's user32 scroll bars, `SetScrollInfo` with `SIF_DISABLENOSCROLL`) drawing into
+  its DIB section, a status bar of four parts, a tab bar of its own (a window class drawing into a DIB section: the style's
+  `Tab` parts under the XP themes, translucent fills of its own under the Longhorn header; each tab a document with its own
+  engine thread, the window's chrome the active tab's), dialogs from the .rc (Go To Page, Password), `GetOpenFileNameW`, `DragAcceptFiles`, `FlxpSetFullscreen`; from the
   shell layer `properties`, `spawn` (a link's web address through xdg-open), `message_box`, `set_window_icon_key`, and
   liblhde's state file. Under the Longhorn themes it is the example of the Longhorn header (`shell/lhheader.h`): the
   outline's path to the page as the crumbs, the leaf "Page N of M" changed alone as the pages scroll (`set_leaf`), the

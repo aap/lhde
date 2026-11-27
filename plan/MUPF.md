@@ -6,8 +6,10 @@ the password prompt, Markdown files (md4c's HTML laid out by MuPDF, GitHub's loo
 (its grey, the page centred, the scroll range stopping at the pages' edge), reflowable documents (Markdown, EPUB) laid
 out to the window's width without a page, Firefox's middle-button autoscroll, mupdf's keys beside Acrobat's, every
 document followed on disk (reloaded where the view was), Typst and LaTeX sources shown through `typst watch` and `latexmk
--pvc` (apps/mupf/compile.h) with the compiler's diagnostics in a pane; tests/headless/mupf.sh,
-mupfheader.sh, mupfmd.sh and tests/toolkit/mupftest.cpp, mdtest.cpp. Open: the items below, in the
+-pvc` (apps/mupf/compile.h) with the compiler's diagnostics in a pane, a Contents pane that opens no branch on its own
+(Locate in Contents does), the page layouts on keys (Ctrl+5 .. Ctrl+9) and as buttons in the status bar, tabs (a document
+each, IE7's and Firefox's on XP, the bar measured against lhde's Firefox looks); tests/headless/mupf.sh, mupfheader.sh,
+mupfmd.sh, mupftabs.sh and tests/toolkit/mupftest.cpp, mdtest.cpp. Open: the items below, in the
 order they would come.
 
 aap's brief: mupdf's rendering with a wux GUI, more responsive than mupdf (it should react at once); the TOC as a pane; view
@@ -34,12 +36,22 @@ are mupf's XP-coloured drawings on the bar's dark gradient.
 ## Markdown
 
 In (docs/USAGE.md "mupf"). Next: luxpad's preview pane, mupf's view beside the editor. For that the view has to become a
-component: today it is mupf.cpp's globals (`App g`: the engine, the cache, the layout, the scroll position, the links, the
-history) and its window procedure, with the chrome (toolbar, status bar, pane, header) reaching into them. A `mupf::View`
+component: today a document is mupf.cpp's `Doc` (a tab's: the engine, the cache, the layout, the scroll position, the
+links, the history, the outline's tree), shown by the window's globals (`App g`) and window procedures, with the chrome
+(toolbar, status bar, pane, header, tab bar) reaching into the active one. A `mupf::View`
 (a window class over one Engine and Cache, its own state, opened on a path or on a string of Markdown with a base
 directory, notifying its owner of the title, the outline, a link to another file and the page) would let mupf be its frame
 and luxpad embed it; the engine needs an open from text (luxpad's unsaved buffer) besides the path. Also open: GitHub's
 narrower padding in a narrow window (15 px under 768 px; mupf keeps 32), syntax colours in code blocks, the theme's fixed font for code (MuPDF's Courier-like monospace today), pictures from the web.
+
+## Tabs
+
+In (docs/USAGE.md "mupf"). Open: whether `mupf FILE` from the Explorer should open in a window already there (a
+single-instance option, IE7's "open links from other programs in a new tab"; today every `mupf` is a window of its own);
+tabs that do not fit shrink (to 40 px) rather than scroll (Firefox's arrows) or list (its all-tabs menu); no tab drag to
+reorder or to a window of its own; no tab context menu (Close Other Tabs, Reload All); under the Longhorn header the row
+keeps the active caption's colour when the window is inactive; a tab's document opened in the background is opened only
+when the tab is first shown (a FAILED or a password asked for then, not at the start).
 
 ## Smaller
 
