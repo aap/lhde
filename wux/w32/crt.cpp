@@ -320,8 +320,19 @@ struct SysvArgs {
     double d() { return va_arg(*ap, double); }
     void* p() { return va_arg(*ap, void*); }
 };
+// minwindef.h's __ms_va_list is __builtin_ms_va_list on x86-64 and the plain va_list on i386; the vendored headers
+// have no __ms_va_start/__ms_va_end/__ms_va_copy to go with it
+#ifdef __x86_64__
+#define flxp_ms_va_start __builtin_ms_va_start
+#define flxp_ms_va_end   __builtin_ms_va_end
+#define flxp_ms_va_copy  __builtin_ms_va_copy
+#else
+#define flxp_ms_va_start va_start
+#define flxp_ms_va_end   va_end
+#define flxp_ms_va_copy  va_copy
+#endif
 struct MsArgs {
-    __builtin_ms_va_list ap;
+    __ms_va_list ap;
     int i() { return __builtin_va_arg(ap, int); }
     long long ll() { return __builtin_va_arg(ap, long long); }
     double d() { return __builtin_va_arg(ap, double); }
@@ -525,7 +536,7 @@ int flxp_swprintf(wch* buf, size_t count, const wch* fmt, ...)
 INT WINAPI wvsprintfW(LPWSTR buf, LPCWSTR fmt, __ms_va_list ap)
 {
     MsArgs a;
-    __builtin_ms_va_copy(a.ap, ap);
+    flxp_ms_va_copy(a.ap, ap);
     WideOut o{(wch*)buf, 1024};
     format(o, (const wch*)fmt, a, true);
     if (o.n < 1024) { buf[o.n] = 0; return (int)o.n; }
@@ -536,16 +547,16 @@ INT WINAPI wvsprintfW(LPWSTR buf, LPCWSTR fmt, __ms_va_list ap)
 INT WINAPIV wsprintfW(LPWSTR buf, LPCWSTR fmt, ...)
 {
     __ms_va_list ap;
-    __builtin_ms_va_start(ap, fmt);
+    flxp_ms_va_start(ap, fmt);
     INT r = wvsprintfW(buf, fmt, ap);
-    __builtin_ms_va_end(ap);
+    flxp_ms_va_end(ap);
     return r;
 }
 
 INT WINAPI wvsprintfA(LPSTR buf, LPCSTR fmt, __ms_va_list ap)
 {
     MsArgs a;
-    __builtin_ms_va_copy(a.ap, ap);
+    flxp_ms_va_copy(a.ap, ap);
     NarrowOut o{buf, 1024};
     format(o, fmt, a, false);
     if (o.n < 1024) { buf[o.n] = 0; return (int)o.n; }
@@ -556,9 +567,9 @@ INT WINAPI wvsprintfA(LPSTR buf, LPCSTR fmt, __ms_va_list ap)
 INT WINAPIV wsprintfA(LPSTR buf, LPCSTR fmt, ...)
 {
     __ms_va_list ap;
-    __builtin_ms_va_start(ap, fmt);
+    flxp_ms_va_start(ap, fmt);
     INT r = wvsprintfA(buf, fmt, ap);
-    __builtin_ms_va_end(ap);
+    flxp_ms_va_end(ap);
     return r;
 }
 

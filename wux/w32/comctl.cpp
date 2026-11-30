@@ -131,7 +131,7 @@ BOOL WINAPI FileTimeToSystemTime(const FILETIME* ft, SYSTEMTIME* st)
     return TRUE;
 }
 
-LONG WINAPI CompareFileTime(const FILETIME* a, const FILETIME* b)
+INT WINAPI CompareFileTime(const FILETIME* a, const FILETIME* b)
 {
     if (a->dwHighDateTime != b->dwHighDateTime) return a->dwHighDateTime > b->dwHighDateTime ? 1 : -1;
     if (a->dwLowDateTime != b->dwLowDateTime) return a->dwLowDateTime > b->dwLowDateTime ? 1 : -1;

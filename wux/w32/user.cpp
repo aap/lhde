@@ -296,9 +296,16 @@ ULONG_PTR WINAPI GetClassLongPtrW(HWND h, INT idx)
     }
 }
 
+// Without _WIN64 (i386) winuser.h makes the ...LongPtr names macros for the plain ones, so the ...LongPtrW definitions
+// above and below are GetClassLongW, SetClassLongW, GetWindowLongW, SetWindowLongW, and the wrappers that would define
+// those names again exist on 64 bits only.
+#ifdef _WIN64
 DWORD WINAPI GetClassLongW(HWND h, INT idx) { return (DWORD)GetClassLongPtrW(h, idx); }
+#endif
 DWORD WINAPI GetClassLongA(HWND h, INT idx) { return (DWORD)GetClassLongPtrW(h, idx); }
+#ifdef _WIN64
 ULONG_PTR WINAPI GetClassLongPtrA(HWND h, INT idx) { return GetClassLongPtrW(h, idx); }
+#endif
 
 ULONG_PTR WINAPI SetClassLongPtrW(HWND h, INT idx, LONG_PTR v)
 {
@@ -319,7 +326,9 @@ ULONG_PTR WINAPI SetClassLongPtrW(HWND h, INT idx, LONG_PTR v)
     }
     return old;
 }
+#ifdef _WIN64
 DWORD WINAPI SetClassLongW(HWND h, INT idx, LONG v) { return (DWORD)SetClassLongPtrW(h, idx, v); }
+#endif
 
 // ---- window creation ------------------------------------------------------
 
@@ -679,6 +688,7 @@ LONG_PTR WINAPI GetWindowLongPtrW(HWND h, INT idx)
     }
 }
 
+#ifdef _WIN64  // on i386 GetWindowLongPtrW above is GetWindowLongW (see GetClassLongA)
 LONG WINAPI GetWindowLongW(HWND h, INT idx)
 {
     Window* d = wdata(h);
@@ -687,6 +697,7 @@ LONG WINAPI GetWindowLongW(HWND h, INT idx)
 }
 
 LONG_PTR WINAPI GetWindowLongPtrA(HWND h, INT idx) { return GetWindowLongPtrW(h, idx); }
+#endif
 LONG WINAPI GetWindowLongA(HWND h, INT idx) { return GetWindowLongW(h, idx); }
 
 LONG_PTR WINAPI SetWindowLongPtrW(HWND h, INT idx, LONG_PTR v)
@@ -731,6 +742,7 @@ LONG_PTR WINAPI SetWindowLongPtrW(HWND h, INT idx, LONG_PTR v)
     }
 }
 
+#ifdef _WIN64  // on i386 SetWindowLongPtrW above is SetWindowLongW (see GetClassLongA)
 LONG WINAPI SetWindowLongW(HWND h, INT idx, LONG v)
 {
     Window* d = wdata(h);
@@ -740,6 +752,7 @@ LONG WINAPI SetWindowLongW(HWND h, INT idx, LONG v)
     return (LONG)SetWindowLongPtrW(h, idx, v);
 }
 LONG_PTR WINAPI SetWindowLongPtrA(HWND h, INT idx, LONG_PTR v) { return SetWindowLongPtrW(h, idx, v); }
+#endif
 LONG WINAPI SetWindowLongA(HWND h, INT idx, LONG v) { return SetWindowLongW(h, idx, v); }
 
 INT WINAPI GetWindowTextW(HWND h, LPWSTR buf, INT n)
@@ -1099,7 +1112,7 @@ LRESULT WINAPI CallWindowProcW(WNDPROC proc, HWND h, UINT msg, WPARAM wp, LPARAM
 }
 LRESULT WINAPI CallWindowProcA(WNDPROC proc, HWND h, UINT msg, WPARAM wp, LPARAM lp) { return CallWindowProcW(proc, h, msg, wp, lp); }
 
-#define SYSTIMER_TAG ((UINT_PTR)1 << 62)
+#define SYSTIMER_TAG ((UINT_PTR)1 << (sizeof(UINT_PTR) * 8 - 2))  // bit 62, bit 30 on i386
 
 static void fill_msg(MSG* out, const win::Message& m)
 {
