@@ -34,6 +34,11 @@
   `profiles`; docs/USAGE.md "Firefox").
   Standard library only; installed to `$PREFIX/bin`.
 
+- `lhde-measure`: what a running session costs per process (CPU, memory, wakeups, GPU engine time), picom's repaints a
+  second from an XDamage listener, the battery's watts; `--workload aurora WxH` runs examples/aurorademo over the desktop
+  while it measures (docs/USAGE.md "Measuring the desktop"). Standard library only (it speaks the few X requests it needs
+  itself); Linux's /proc, FreeBSD's ps and procstat. Installed to `$PREFIX/bin`.
+
 - `start_icons.py`: lhde's own Start button pictures (`Shell.start_icon` = lhde, linux, freebsd: docs/THEME-FORMAT.md
   section 2b), drawn in code and written to `share/icons/flags/NAME-SIZE.png` at 16, 20, 24 and 32 px (`start_icons.py
   [OUTDIR]`); deterministic, so `make check` draws them again and compares with the committed files. Not installed.

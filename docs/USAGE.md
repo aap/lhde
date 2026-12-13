@@ -575,6 +575,33 @@ poweroff`; `restart` = `loginctl reboot`; `lock` = `xlock` or `slock` if install
 and `[commands] shutdown` (default `loginctl poweroff`). Under a display manager Log Off is the end of the login: the session
 ends and the greeter comes back.
 
+## Measuring the desktop (lhde-measure)
+
+`lhde-measure` samples a running session's processes and prints what they cost; run it from a terminal of the session (or
+with `--display :N`):
+
+```
+lhde-measure [--display :N] [--seconds 60] [--interval 1] [--warmup S] [--workload none | aurora WxH]
+             [--fps 30] [--threads 1] [--sprites] [--json FILE]
+```
+
+It finds luxwm, luxshell, flxp-desktop, flxp-taskbar, flxp-startmenu, every flxp, mupf, luxfind and picom by the `DISPLAY`
+in their environment, the X server by its command line; every other process with that `DISPLAY` is one row outside the
+session's total. Per row: CPU (% of one core), resident memory, wakeups a second (the times its threads were scheduled in)
+and GPU % (the engine time of its DRM clients from `/proc/PID/fdinfo`: i915, xe, amdgpu, Linux 5.19 and later, readable for
+your own processes only; `-` is no GPU client, as under software GL or picom's xrender backend, `?` an unreadable one, such
+as an X server run as root). Below the table: picom's share of the session's CPU; the repaints a second, counted by an
+XDamage listener on picom's overlay window (with `use-damage = false`, session/picom-glass.conf, each is a full-screen
+recomposite), with picom's and the X server's CPU per repaint; the GPU as a whole where that is readable without root
+(`gpu_busy_percent` on AMD, `intel_gpu_top -J` when it may read the PMU: CAP_PERFMON or `kernel.perf_event_paranoid` ≤ 0);
+the power: the battery's discharge rate through `lhde-hw -k battery` (only on battery: on AC the line says so), and the CPU
+package's RAPL energy when `/sys/class/powercap` is readable.
+
+`--workload aurora WxH` runs `build/examples/aurorademo` (the preview-pane aurora; not installed, looked for beside the
+tool's build tree, then on `$PATH`) at that size over the desktop for the warm-up (default 3 s) and the measured time, one
+thread at `--fps` (`--sprites` its sprite player), and adds the demo's own frame rate and frame time. On FreeBSD CPU, memory
+and context switches come from `ps` and `procstat`; there is no GPU column.
+
 ## Keys in the session
 
 Default keys, override in `~/.config/lhde/keys` (one binding per line; docs/LUXWM.md). docs/KEYS.md lists every shortcut,

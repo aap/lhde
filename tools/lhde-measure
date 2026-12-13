@@ -1,0 +1,726 @@
+#!/usr/bin/env python3
+"""lhde-measure: what a running lhde session costs, per process, over a stretch of time.
+
+usage: lhde-measure [--display :N] [--seconds N] [--interval S] [--warmup S] [--workload none | aurora WxH]
+                    [--fps N] [--threads N] [--sprites] [--json FILE]
+
+Finds the session's processes on the display (default $DISPLAY): the programs of lhde (luxwm, luxshell, flxp-desktop,
+flxp-taskbar, flxp-startmenu, every flxp, mupf, luxfind, ...) and picom by the DISPLAY in their environment, the X server
+by its command line (Xorg, Xvfb, Xephyr ... with the display as an argument); every other client of the display is summed
+in one row. It samples them every --interval seconds for --seconds and prints one table:
+
+  CPU %       of one core, from the process's user + system time (Linux /proc/PID/stat; FreeBSD ps -o time)
+  RSS         resident memory at the end (MB)
+  wakeups/s   the times its threads were scheduled in (Linux: /proc/PID/task/*/schedstat, else the context switches of
+              /proc/PID/task/*/status; FreeBSD: ps -o nvcsw,nivcsw)
+  GPU %       the GPU engine time of its DRM clients over the wall time (Linux 5.19+: /proc/PID/fdinfo's drm-engine-*
+              lines, i915, xe, amdgpu, summed over the engines; only for processes of your own user), "-" when it has no
+              GPU client (software GL), "?" when its fdinfo cannot be read
+
+Then: picom's share of the session's CPU; the screen's repaints a second from an XDamage listener on the root window
+(every repaint picom presents damages it; with picom's use-damage = false each is a full-screen recomposite) and picom's
+CPU per repaint; the GPU as a whole where the kernel says it without root (AMD gpu_busy_percent; intel_gpu_top -J when it
+is allowed to read the PMU); the power: the battery's discharge rate (lhde-hw -k battery: liblhde's reading, Linux and
+FreeBSD), meaningful only while on battery, and the CPU package's RAPL energy when it is readable.
+
+--workload aurora WxH runs examples/aurorademo (the preview-pane aurora) at that size for the warm-up and the measured
+time, one thread unless --threads, at --fps (default 30), with its --stats lines summed into the report; --sprites plays
+its sprite path. The demo is not installed: it is looked for in build/examples beside this tool, then $PATH.
+Standard library only; on FreeBSD with what ps, procstat and sysctl give (no per-thread wakeups, no GPU).
+"""
+import argparse
+import json
+import os
+import re
+import select
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+LINUX = sys.platform.startswith('linux')
+FREEBSD = sys.platform.startswith('freebsd')
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+# the session's programs, in the table's order
+KNOWN = ['luxwm', 'luxshell', 'flxp-desktop', 'flxp-taskbar', 'flxp-startmenu', 'flxp', 'flxp-settings', 'flxp-filedialog',
+         'flxp-portal', 'flxp-thumb', 'mupf', 'luxfind', 'luxpad', 'luxview', 'luxshot', 'luxattr', 'aurorademo', 'picom']
+XSERVERS = {'Xorg', 'Xvfb', 'Xephyr', 'X', 'Xwayland', 'Xnest', 'Xvnc', 'Xtigervnc'}
+
+
+def display_number(d):
+    m = re.match(r'^[^:]*:(\d+)(\.\d+)?$', d or '')
+    return int(m.group(1)) if m else None
+
+
+def run(cmd, timeout=10):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout,
+                              universal_newlines=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def readf(path, binary=False):
+    try:
+        with open(path, 'rb' if binary else 'r') as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+# ------------------------------------------------------------------------------------------- the processes
+def list_processes():
+    """[(pid, comm, argv)] of every process."""
+    out = []
+    if LINUX:
+        for e in os.listdir('/proc'):
+            if not e.isdigit():
+                continue
+            comm = readf('/proc/%s/comm' % e)
+            cmd = readf('/proc/%s/cmdline' % e, True)
+            if comm is None:
+                continue
+            argv = [a.decode('utf-8', 'replace') for a in (cmd or b'').split(b'\0') if a]
+            out.append((int(e), comm.strip(), argv))
+    else:
+        for line in run(['ps', '-ax', '-o', 'pid=,ucomm=,args=']).splitlines():
+            f = line.split(None, 2)
+            if len(f) >= 2 and f[0].isdigit():
+                out.append((int(f[0]), f[1], (f[2] if len(f) > 2 else '').split()))
+    return out
+
+
+def environ_display(pid):
+    """The DISPLAY in a process's environment, None when unreadable (another user's) or unset."""
+    if LINUX:
+        env = readf('/proc/%d/environ' % pid, True)
+        if env is None:
+            return None
+        for kv in env.split(b'\0'):
+            if kv.startswith(b'DISPLAY='):
+                return kv[8:].decode('utf-8', 'replace')
+        return None
+    if not _penv:      # FreeBSD: every process's environment in one procstat call ("PID COMM ENV...")
+        _penv[0] = True
+        for line in run(['procstat', '-e', '-a']).splitlines():
+            f = line.split(None, 1)
+            m = re.search(r'(?:^|\s)DISPLAY=(\S+)', line)
+            if m and f and f[0].isdigit():
+                _penv[int(f[0])] = m.group(1)
+    return _penv.get(pid)
+
+
+_penv = {}
+
+
+def discover(display, extra_pids=()):
+    """The session's processes on DISPLAY: [(label, pid, kind)], kind 'x', 'known' or 'other'."""
+    num = display_number(display)
+    me = os.getpid()
+    found, others = [], []
+    for pid, comm, argv in list_processes():
+        if pid == me:
+            continue
+        base = os.path.basename(argv[0]) if argv else comm
+        if comm in XSERVERS or base in XSERVERS:
+            if any(display_number(a) == num and a.startswith(':') for a in argv[1:]):
+                found.append(('X server (%s)' % (base if base in XSERVERS else comm), pid, 'x'))
+            continue
+        d = environ_display(pid)
+        if d is None or display_number(d) != num:
+            if pid not in extra_pids:
+                continue
+        name = comm if comm in KNOWN else base if base in KNOWN else None
+        if name:
+            found.append((name, pid, 'known'))
+        elif comm not in ('python3', 'python', 'lhde-measure', 'sh', 'bash', 'mksh', 'zsh', 'dbus-daemon', 'dbus-run-session') \
+                and not comm.startswith('ps'):
+            others.append((comm, pid, 'other'))
+    found.sort(key=lambda r: (r[2] != 'known', KNOWN.index(r[0]) if r[0] in KNOWN else 99, r[1]))
+    return found, others
+
+
+# ------------------------------------------------------------------------------------------- one sample of one process
+CLK = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
+PAGE = os.sysconf('SC_PAGE_SIZE') if hasattr(os, 'sysconf') else 4096
+
+
+def linux_gpu(pid):
+    """{(pdev, client, engine): (value, capacity, kind)} of the process's DRM clients; None when fdinfo is unreadable."""
+    try:
+        fds = os.listdir('/proc/%d/fdinfo' % pid)
+    except OSError:
+        return None
+    res = {}
+    for fd in fds:
+        txt = readf('/proc/%d/fdinfo/%s' % (pid, fd))
+        if not txt or 'drm-driver:' not in txt:
+            continue
+        kv = {}
+        for line in txt.splitlines():
+            k, _, v = line.partition(':')
+            kv[k.strip()] = v.strip()
+        client = (kv.get('drm-pdev', ''), kv.get('drm-client-id', fd))
+        for k, v in kv.items():
+            if k.startswith('drm-engine-') and not k.startswith('drm-engine-capacity-'):
+                eng = k[len('drm-engine-'):]
+                cap = int(kv.get('drm-engine-capacity-' + eng, '1').split()[0] or 1)
+                res[client + (eng,)] = (int(v.split()[0]), cap, 'ns')
+            elif k.startswith('drm-cycles-'):      # xe: busy cycles over the GPU's total cycles
+                eng = k[len('drm-cycles-'):]
+                tot = kv.get('drm-total-cycles-' + eng)
+                if tot:
+                    res[client + (eng,)] = (int(v.split()[0]), int(tot.split()[0]), 'cycles')
+    return res
+
+
+def linux_sample(pid):
+    stat = readf('/proc/%d/stat' % pid)
+    if stat is None:
+        return None
+    f = stat[stat.rfind(')') + 2:].split()
+    cpu = (int(f[11]) + int(f[12])) / CLK
+    statm = readf('/proc/%d/statm' % pid)
+    rss = int(statm.split()[1]) * PAGE // 1024 if statm else 0
+    wake = 0
+    try:
+        tasks = os.listdir('/proc/%d/task' % pid)
+    except OSError:
+        tasks = []
+    for t in tasks:
+        s = readf('/proc/%d/task/%s/schedstat' % (pid, t))
+        if s:
+            wake += int(s.split()[2])
+            continue
+        st = readf('/proc/%d/task/%s/status' % (pid, t)) or ''
+        for m in re.finditer(r'^(?:non)?voluntary_ctxt_switches:\s+(\d+)', st, re.M):
+            wake += int(m.group(1))
+    return {'cpu': cpu, 'rss': rss, 'wake': wake, 'gpu': linux_gpu(pid)}
+
+
+def freebsd_samples(pids):
+    res = {}
+    if not pids:
+        return res
+    out = run(['ps', '-o', 'pid=,time=,rss=,nvcsw=,nivcsw=', '-p', ','.join(map(str, pids))])
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) < 5 or not f[0].isdigit():
+            continue
+        t = 0.0                                   # [dd-][hh:]mm:ss.ss
+        days, _, rest = f[1].rpartition('-')
+        for part in rest.split(':'):
+            t = t * 60 + float(part)
+        t += int(days or 0) * 86400
+        res[int(f[0])] = {'cpu': t, 'rss': int(f[2]), 'wake': int(f[3]) + int(f[4]), 'gpu': None}
+    return res
+
+
+def sample_all(pids):
+    if FREEBSD:
+        return freebsd_samples(pids)
+    return {p: s for p in pids for s in [linux_sample(p)] if s is not None}
+
+
+# ------------------------------------------------------------------------------------------- XDamage on the root
+class DamageWatch(threading.Thread):
+    """Counts the root window's damage: each event is one repaint (DamageReportNonEmpty, subtracted at once). Speaks the
+    X protocol itself (the standard library has no Xlib): the connection setup with the MIT cookie, QueryExtension DAMAGE,
+    DamageQueryVersion, DamageCreate, then DamageNotify / DamageSubtract until stopped."""
+
+    def __init__(self, display):
+        super().__init__(daemon=True)
+        self.display, self.error = display, None
+        self.events = self.full = 0
+        self.counting = False
+        self.stop = threading.Event()
+        self.ready = threading.Event()
+        self.screen = (0, 0)
+        self.watched = ''
+
+    def cookie(self, num):
+        path = os.environ.get('XAUTHORITY') or os.path.join(os.path.expanduser('~'), '.Xauthority')
+        data = readf(path, True) or b''
+        host = socket.gethostname().encode()
+        i, best = 0, None
+
+        def field():
+            nonlocal i
+            n = struct.unpack('>H', data[i:i + 2])[0]
+            v = data[i + 2:i + 2 + n]
+            i += 2 + n
+            return v
+        try:
+            while i < len(data):
+                fam = struct.unpack('>H', data[i:i + 2])[0]
+                i += 2
+                addr, dnum, name, val = field(), field(), field(), field()
+                if name != b'MIT-MAGIC-COOKIE-1' or (dnum and dnum != str(num).encode()):
+                    continue
+                if fam == 65535 or (fam == 256 and addr == host):
+                    return name, val
+                best = best or (name, val)
+        except struct.error:
+            pass
+        return best or (b'', b'')
+
+    def recv(self, n):
+        b = b''
+        while len(b) < n:
+            c = self.sock.recv(n - len(b))
+            if not c:
+                raise OSError('the X server closed the connection')
+            b += c
+        return b
+
+    def reply(self):
+        """The next reply (events before it are counted)."""
+        while True:
+            p = self.recv(32)
+            if p[0] == 1:
+                return p + self.recv(struct.unpack('<I', p[4:8])[0] * 4)
+            if p[0] == 0:
+                raise OSError('X error %d' % p[1])
+
+    def setup(self):
+        num = display_number(self.display)
+        if num is None:
+            raise OSError('not a local display: %s' % self.display)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self.sock.connect('/tmp/.X11-unix/X%d' % num)
+        except OSError as e:
+            raise OSError('no X server at /tmp/.X11-unix/X%d (%s)' % (num, e.strerror))
+        name, val = self.cookie(num)
+        pad = lambda b: b + b'\0' * (-len(b) % 4)
+        self.sock.sendall(struct.pack('<BxHHHHxx', 0x6c, 11, 0, len(name), len(val)) + pad(name) + pad(val))
+        head = self.recv(8)
+        body = self.recv(struct.unpack('<H', head[6:8])[0] * 4)
+        if head[0] != 1:
+            raise OSError('connection refused: %s' % body[:head[1]].decode('latin-1'))
+        rid_base, vlen, nfmt = struct.unpack('<I', body[4:8])[0], struct.unpack('<H', body[16:18])[0], body[21]
+        scr = 32 + vlen + (-vlen % 4) + 8 * nfmt
+        root = struct.unpack('<I', body[scr:scr + 4])[0]
+        self.screen = struct.unpack('<HH', body[scr + 20:scr + 24])
+        def extension(name):
+            self.sock.sendall(struct.pack('<BxHHxx', 98, 2 + (len(name) + 3) // 4, len(name)) + pad(name))
+            r = self.reply()
+            if not r[8]:
+                raise OSError('the X server has no %s extension' % name.decode())
+            return r[9], r[10]
+        self.major, self.first_event = extension(b'DAMAGE')
+        self.sock.sendall(struct.pack('<BBHII', self.major, 0, 3, 1, 1))
+        self.reply()
+        # a compositor (the owner of _NET_WM_CM_S0) presents into the Composite overlay window, whose damage the root's does
+        # not include: watch the overlay then (GetOverlayWindow only adds a reference to the one the compositor holds)
+        sel = b'_NET_WM_CM_S0'
+        self.sock.sendall(struct.pack('<BBHHxx', 16, 1, 2 + (len(sel) + 3) // 4, len(sel)) + pad(sel))
+        atom = struct.unpack('<I', self.reply()[8:12])[0]
+        owner = 0
+        if atom:
+            self.sock.sendall(struct.pack('<BxHI', 23, 2, atom))
+            owner = struct.unpack('<I', self.reply()[8:12])[0]
+        target, self.watched = root, 'the root window (no compositor: only what is drawn on the root itself)'
+        if owner:
+            comp, _ = extension(b'Composite')
+            self.sock.sendall(struct.pack('<BBHII', comp, 0, 3, 0, 4))
+            self.reply()
+            self.sock.sendall(struct.pack('<BBHI', comp, 7, 2, root))
+            target, self.watched = struct.unpack('<I', self.reply()[8:12])[0], "the compositor's overlay window"
+        self.damage = rid_base | 1
+        self.sock.sendall(struct.pack('<BBHIIBxxx', self.major, 1, 4, self.damage, target, 3))   # ReportNonEmpty
+
+    def run(self):
+        try:
+            self.setup()
+        except (OSError, struct.error, IndexError) as e:
+            self.error = str(e)
+            self.ready.set()
+            return
+        self.ready.set()
+        area = self.screen[0] * self.screen[1]
+        buf = b''
+        try:
+            while not self.stop.is_set():
+                r, _, _ = select.select([self.sock], [], [], 0.2)
+                if not r:
+                    continue
+                c = self.sock.recv(65536)
+                if not c:
+                    break
+                buf += c
+                subtract = False
+                while len(buf) >= 32:
+                    p, buf = buf[:32], buf[32:]
+                    if p[0] == 1:   # a reply we did not ask for: skip its extra length
+                        buf = buf[struct.unpack('<I', p[4:8])[0] * 4:]
+                    elif (p[0] & 0x7f) == self.first_event:
+                        subtract = True
+                        if self.counting:
+                            self.events += 1
+                            w, h = struct.unpack('<HH', p[20:24])
+                            if area and w * h >= 0.9 * area:
+                                self.full += 1
+                if subtract:
+                    self.sock.sendall(struct.pack('<BBHIII', self.major, 3, 4, self.damage, 0, 0))
+        except OSError as e:
+            self.error = str(e)
+        finally:
+            self.sock.close()
+
+
+# ------------------------------------------------------------------------------------------- the GPU and the power
+class IntelGpuTop(threading.Thread):
+    """intel_gpu_top -J in the background: the render engine's busy % of each period (needs CAP_PERFMON or a
+    perf_event_paranoid low enough; else error says why)."""
+
+    def __init__(self, interval):
+        super().__init__(daemon=True)
+        self.busy, self.error, self.proc = [], None, None
+        self.interval = interval
+
+    def run(self):
+        try:
+            self.proc = subprocess.Popen(['intel_gpu_top', '-J', '-s', str(int(self.interval * 1000)), '-o', '-'],
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        except OSError as e:
+            self.error = str(e)
+            return
+        depth, obj = 0, ''
+        for line in self.proc.stdout:
+            for ch in line:
+                if ch == '{':
+                    depth += 1
+                if depth:
+                    obj += ch
+                if ch == '}':
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            eng = json.loads(obj).get('engines', {})
+                            for k, v in eng.items():
+                                if k.startswith('Render'):
+                                    self.busy.append(float(v.get('busy', 0)))
+                        except ValueError:
+                            pass
+                        obj = ''
+        err = self.proc.stderr.read().strip().splitlines()
+        if not self.busy:
+            self.error = (err[0] if err else 'no output') if self.proc.returncode or err else 'no samples'
+
+    def finish(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.join(3)
+
+
+def amd_busy():
+    vals = []
+    for c in sorted(os.listdir('/sys/class/drm')) if os.path.isdir('/sys/class/drm') else []:
+        v = readf('/sys/class/drm/%s/device/gpu_busy_percent' % c)
+        if v and re.match(r'card\d+$', c):
+            vals.append(int(v))
+    return vals
+
+
+def find_tool(name, subdir='bin'):
+    for d in (os.path.join(HERE, '..', 'build', subdir), HERE):
+        p = os.path.join(d, name)
+        if os.access(p, os.X_OK):
+            return os.path.realpath(p)
+    return shutil.which(name)
+
+
+def battery():
+    """(ac, rate in W, charge in Wh) from lhde-hw -k battery (liblhde), else Linux's sysfs; None without a battery."""
+    tool = find_tool('lhde-hw')
+    if tool:
+        kv = dict(l.split('=', 1) for l in run([tool, '-k', 'battery']).splitlines() if '=' in l)
+        if kv.get('count', '0') != '0':
+            unit = kv.get('unit')
+            rate = float(kv.get('rate', 0) or 0) if unit == 'Wh' else None
+            return {'ac': kv.get('ac'), 'state': kv.get('state'), 'rate': rate,
+                    'now': float(kv.get('now', 0) or 0) if unit == 'Wh' else None}
+        if kv:
+            return None
+    if LINUX and os.path.isdir('/sys/class/power_supply'):
+        for b in sorted(os.listdir('/sys/class/power_supply')):
+            d = '/sys/class/power_supply/' + b
+            if (readf(d + '/type') or '').strip() != 'Battery':
+                continue
+            p = readf(d + '/power_now')
+            e = readf(d + '/energy_now')
+            st = (readf(d + '/status') or '').strip().lower()
+            return {'ac': 'false' if st == 'discharging' else 'true', 'state': st,
+                    'rate': int(p) / 1e6 if p else None, 'now': int(e) / 1e6 if e else None}
+    return None
+
+
+def rapl():
+    """The CPU package's energy counter in µJ, None when unreadable (root only on most systems)."""
+    v = readf('/sys/class/powercap/intel-rapl:0/energy_uj') if LINUX else None
+    return int(v) if v else None
+
+
+# ------------------------------------------------------------------------------------------- the workload
+def start_workload(args, display):
+    if args.workload[0] == 'none':
+        return None, None
+    demo = find_tool('aurorademo', 'examples')
+    if not demo:
+        sys.exit('lhde-measure: no aurorademo (make examples; it is looked for in build/examples beside this tool, then $PATH)')
+    cmd = [demo, 'pane', '--size', args.workload[1], '--fps', str(args.fps), '--threads', str(args.threads), '--stats']
+    if args.sprites:
+        cmd.append('--sprites')
+    env = dict(os.environ, DISPLAY=display)
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, universal_newlines=True)
+    stats = {'lines': [], 'cmd': cmd}
+
+    def reader():
+        for line in p.stderr:
+            stats['lines'].append((time.monotonic(), line.strip()))
+    threading.Thread(target=reader, daemon=True).start()
+    return p, stats
+
+
+def workload_summary(stats, t0, t1):
+    """The demo's --stats lines inside the measured time: mean fps and frame ms."""
+    fps, ms = [], []
+    for t, l in stats['lines']:
+        m = re.search(r'([\d.]+) fps.*?([\d.]+) ms', l)
+        if m and t0 <= t <= t1 + 0.5:
+            fps.append(float(m.group(1)))
+            ms.append(float(m.group(2)))
+    if not fps:
+        last = stats['lines'][-1][1] if stats['lines'] else 'nothing'
+        return None, 'aurorademo printed no stats (%s)' % last
+    return {'fps': sum(fps) / len(fps), 'frame_ms': sum(ms) / len(ms)}, None
+
+
+# ------------------------------------------------------------------------------------------- the run
+def main():
+    ap = argparse.ArgumentParser(prog='lhde-measure', description='What a running lhde session costs, per process.')
+    ap.add_argument('--display', default=os.environ.get('DISPLAY', ''))
+    ap.add_argument('--seconds', type=float, default=60)
+    ap.add_argument('--interval', type=float, default=1)
+    ap.add_argument('--warmup', type=float, default=None, help='seconds before measuring (default 3 with a workload, 0 without)')
+    ap.add_argument('--workload', nargs='+', default=['none'], metavar='none | aurora WxH')
+    ap.add_argument('--fps', type=int, default=30)
+    ap.add_argument('--threads', type=int, default=1)
+    ap.add_argument('--sprites', action='store_true')
+    ap.add_argument('--json', metavar='FILE')
+    ap.add_argument('--no-damage', action='store_true', help='without the XDamage listener')
+    args = ap.parse_args()
+    if args.workload[0] == 'aurora':
+        if len(args.workload) != 2 or not re.match(r'^\d+x\d+$', args.workload[1]):
+            ap.error('--workload aurora WxH')
+    elif args.workload != ['none']:
+        ap.error('--workload none | aurora WxH')
+    if display_number(args.display) is None:
+        ap.error('no display (--display :N or $DISPLAY)')
+    if not (LINUX or FREEBSD):
+        print('lhde-measure: %s is neither Linux nor FreeBSD: CPU and memory through ps only' % sys.platform, file=sys.stderr)
+    warm = args.warmup if args.warmup is not None else (3 if args.workload[0] != 'none' else 0)
+
+    proc, wstats = start_workload(args, args.display)
+    try:
+        dmg = None
+        if not args.no_damage:
+            dmg = DamageWatch(args.display)
+            dmg.start()
+            dmg.ready.wait(5)
+        time.sleep(warm)
+        if proc and proc.poll() is not None:
+            sys.exit('lhde-measure: aurorademo ended: %s' % ' '.join(l for _, l in wstats['lines'][-3:]))
+        found, others = discover(args.display, [proc.pid] if proc else [])
+        pids = [p for _, p, _ in found + others]
+        igt = None
+        if LINUX and shutil.which('intel_gpu_top') and any(
+                (readf('/sys/class/drm/%s/device/vendor' % c) or '').strip() == '0x8086'
+                for c in os.listdir('/sys/class/drm') if re.match(r'card\d+$', c)):
+            igt = IntelGpuTop(args.interval)
+            igt.start()
+        bat, amd, pkg0 = [], [], rapl()
+        first = sample_all(pids)
+        t0 = time.monotonic()
+        if dmg:
+            dmg.counting = True
+        last, tl = first, t0
+        while time.monotonic() - t0 < args.seconds:
+            time.sleep(min(args.interval, max(0.05, args.seconds - (time.monotonic() - t0))))
+            last, tl = sample_all(pids), time.monotonic()
+            b = battery()
+            if b:
+                bat.append(b)
+            amd += amd_busy()
+        if dmg:
+            dmg.counting = False
+        pkg1 = rapl()
+        wall = tl - t0
+        if igt:
+            igt.finish()
+        wsum = werr = None
+        if proc:
+            wsum, werr = workload_summary(wstats, t0, tl)
+    finally:
+        if proc:
+            proc.terminate()
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        if dmg:
+            dmg.stop.set()
+
+    # the rows
+    rows = []
+
+    def row(label, pids_):
+        a = [first[p] for p in pids_ if p in first and p in last]
+        z = [last[p] for p in pids_ if p in first and p in last]
+        if not a:
+            return None
+        cpu = sum(y['cpu'] - x['cpu'] for x, y in zip(a, z)) / wall * 100
+        wake = sum(max(0, y['wake'] - x['wake']) for x, y in zip(a, z)) / wall
+        rss = sum(y['rss'] for y in z) / 1024
+        gpu = None if FREEBSD else 'none'
+        for x, y in zip(a, z):
+            if x['gpu'] is None or y['gpu'] is None:
+                gpu = gpu if gpu not in ('none',) else 'unreadable'
+                continue
+            for k, (v1, cap, kind) in y['gpu'].items():
+                v0 = x['gpu'].get(k, (v1, cap, kind))[0]
+                if kind == 'ns':
+                    busy = (v1 - v0) / 1e9 / cap / wall * 100
+                else:
+                    t0c = x['gpu'].get(k, (v1, cap, kind))[1]
+                    busy = (v1 - v0) / (cap - t0c) * 100 if cap > t0c else 0
+                gpu = (gpu if isinstance(gpu, float) else 0.0) + busy
+        return {'process': label, 'pids': [p for p in pids_ if p in last], 'cpu': cpu, 'rss_mb': rss, 'wakeups': wake,
+                'gpu': gpu}
+
+    for label, pid, kind in found:
+        r = row(label, [pid])
+        if r:
+            if label == 'flxp' or sum(1 for l, _, _ in found if l == label) > 1:
+                r['process'] = '%s [%d]' % (label, pid)
+            r['kind'] = kind
+            rows.append(r)
+    if others:
+        r = row('other processes (%d)' % len(others), [p for _, p, _ in others])
+        if r:
+            r['kind'] = 'other'
+            r['names'] = sorted({n for n, _, _ in others})
+            rows.append(r)
+
+    total = sum(r['cpu'] for r in rows if r.get('kind') != 'other')   # the session: lhde's programs, picom, the X server
+    picom = [r for r in rows if r['process'].startswith('picom')]
+    xs = [r for r in rows if r.get('kind') == 'x']
+    report = {'display': args.display, 'seconds': wall, 'interval': args.interval, 'system': sys.platform,
+              'workload': ' '.join(args.workload) + (' %d fps' % args.fps if proc else '') + (' sprites' if args.sprites and proc else ''),
+              'rows': rows, 'session_cpu': total}
+
+    def gpu_cell(g):
+        if isinstance(g, float):
+            return '%.1f' % g
+        return {'none': '-', 'unreadable': '?', None: 'n/a'}[g]
+    print('lhde-measure: display %s, %.0f s at %g s intervals, workload %s' % (args.display, wall, args.interval, report['workload']))
+    if not rows:
+        print('no lhde processes found on %s (no X server with that display, and no process of yours with DISPLAY=%s)'
+              % (args.display, args.display))
+    else:
+        w = max(18, max(len(r['process']) for r in rows))
+        print('%-*s %8s %9s %10s %7s' % (w, 'process', 'CPU %', 'RSS MB', 'wakeups/s', 'GPU %'))
+        for r in rows:
+            print('%-*s %8.1f %9.1f %10.1f %7s' % (w, r['process'], r['cpu'], r['rss_mb'], r['wakeups'], gpu_cell(r['gpu'])))
+        print('%-*s %8.1f' % (w, 'session total', total))
+        if not any(r.get('kind') == 'known' for r in rows):
+            print('note: none of lhde\'s programs runs on %s' % args.display)
+        if any(r.get('kind') == 'other' for r in rows):
+            names = next(r for r in rows if r.get('kind') == 'other')['names']
+            print('other processes with this DISPLAY (not in the session total): %s%s'
+                  % (', '.join(names[:12]), ', ... (%d names)' % len(names) if len(names) > 12 else ''))
+        if any(r['gpu'] == 'unreadable' for r in rows):
+            print('GPU ?: the fdinfo of another user\'s process (the X server run as root) cannot be read')
+    if picom:
+        p = picom[0]
+        print('picom: %.1f %% of one core, %.0f %% of the session\'s CPU%s' % (
+            p['cpu'], p['cpu'] / total * 100 if total else 0,
+            ', GPU %.1f %%' % p['gpu'] if isinstance(p['gpu'], float) else
+            ', GPU unavailable (no DRM client: software GL or the xrender backend)' if p['gpu'] == 'none' else ''))
+        report['picom_share'] = p['cpu'] / total * 100 if total else 0
+    else:
+        print('picom: not running on %s' % args.display)
+    if dmg and dmg.error is None and dmg.is_alive() or (dmg and dmg.events):
+        rps, full = dmg.events / wall, dmg.full / wall
+        report['repaints'] = rps
+        report['full_repaints'] = full
+        line = 'repaints per second: %.1f, full-screen: %.1f (XDamage on %s)' % (rps, full, dmg.watched)
+        if picom and rps > 0.5:
+            line += '; picom CPU per repaint %.2f ms' % (picom[0]['cpu'] * 10 / rps)
+            if isinstance(picom[0]['gpu'], float):
+                line += ', GPU per repaint %.2f ms' % (picom[0]['gpu'] * 10 / rps)
+            report['picom_ms_per_repaint'] = picom[0]['cpu'] * 10 / rps
+            if xs:
+                line += '; X server CPU per repaint %.2f ms' % (xs[0]['cpu'] * 10 / rps)
+        print(line)
+    elif dmg:
+        print('repaints per second: unavailable (XDamage: %s)' % dmg.error)
+    if picom and not (dmg and dmg.error is None):
+        print('full-screen repaints per second (estimate): at most picom\'s wakeups, %.0f' % picom[0]['wakeups'])
+    if xs:
+        report['x_cpu'] = xs[0]['cpu']
+    # the GPU as a whole
+    if igt and igt.busy:
+        report['gpu_render_busy'] = sum(igt.busy) / len(igt.busy)
+        print('GPU (intel_gpu_top, Render/3D): %.1f %% busy' % report['gpu_render_busy'])
+    elif amd:
+        report['gpu_busy'] = sum(amd) / len(amd)
+        print('GPU (gpu_busy_percent): %.1f %% busy' % report['gpu_busy'])
+    elif igt:
+        print('GPU as a whole: unavailable (intel_gpu_top: %s)' % igt.error)
+    else:
+        print('GPU as a whole: unavailable (no gpu_busy_percent, no intel_gpu_top for this GPU)')
+    # the power
+    if pkg0 is not None and pkg1 is not None and wall > 0:
+        rng = int(readf('/sys/class/powercap/intel-rapl:0/max_energy_range_uj') or 0)
+        d = pkg1 - pkg0 if pkg1 >= pkg0 else pkg1 + rng - pkg0
+        report['package_watts'] = d / 1e6 / wall
+        print('CPU package (RAPL): %.2f W' % report['package_watts'])
+    if bat:
+        on_ac = any(b['ac'] in ('true', '1') for b in bat)
+        rates = [b['rate'] for b in bat if b['rate']]
+        if on_ac:
+            print('battery: on AC (%s): the battery\'s rate is not the machine\'s draw; unplug for watts' % bat[-1]['state'])
+        elif rates:
+            report['battery_watts'] = sum(rates) / len(rates)
+            line = 'battery: discharging at %.2f W (mean of %d readings)' % (report['battery_watts'], len(rates))
+            if bat[0]['now'] and bat[-1]['now'] and wall >= 60 and bat[0]['now'] > bat[-1]['now']:
+                line += ', %.2f W from the charge\'s fall' % ((bat[0]['now'] - bat[-1]['now']) * 3600 / wall)
+            print(line)
+        else:
+            print('battery: discharging, no rate reported')
+    else:
+        print('power: no battery reading')
+    if proc:
+        if wsum:
+            report['aurora'] = wsum
+            print('aurorademo: %.1f fps, %.2f ms a frame (its --stats)' % (wsum['fps'], wsum['frame_ms']))
+        else:
+            print(werr)
+    if args.json:
+        with open(args.json, 'w') as f:
+            json.dump(report, f, indent=1)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
