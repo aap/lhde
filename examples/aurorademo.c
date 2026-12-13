@@ -4,13 +4,17 @@
    build: make examples (build/examples/aurorademo). The tables are read from the user's Windows tree: lhde-import's [aurora]
    recipes (share/sources/4074.ini) write generated/aurora/{previewpane,desktop}-4074.json, make turns them into the header
    (tools/lhdeaurora.py); a scene not imported is left out and asking for it says so.
-   usage: aurorademo [pane [FOLDER] | desktop] [-s SPEED] [-w WxH] [-f] [-t SECONDS] [-j THREADS] [-b FRAMES]
+   usage: aurorademo [pane [FOLDER] | desktop] [--size WxH] [--fps N] [--threads N] [--sprites] [--stats] [-s SPEED] [-f]
+                     [-t SECONDS] [-b FRAMES]
      pane     1000x148 (the aurora cell of a ~1000 px Explorer pane); FOLDER document music picture video contact message game
               default (default: picture). The 1080x160 scene is stretched non-uniformly to the window, as Explorer does.
      desktop  800x600, the 800x600 scene stretched to the window
-     -s speed (1 = original timing)  -w window size  -f root-sized  -t start at this scene time
-     -j render threads (horizontal bands; default one per CPU, at most 16)
-     -b render FRAMES offscreen, print ms/frame and exit (AURORADEMO_PNG=FILE saves the last frame)
+     --size WxH (-w)   the window's size          --fps N   frames a second (default 30, 1..240)
+     --threads N (-j)  render threads (horizontal bands; default one per CPU, at most 16)
+     --sprites         the sprite player (the pane: each run of layers rendered once, a frame is a composite of them)
+     --stats           every second on stderr: fps, wall ms a frame (drawing and the copy to the window), CPU ms a frame
+     -s speed (1 = original timing)  -f root-sized  -t start at this scene time
+     -b render FRAMES offscreen at --fps's spacing, print ms/frame and exit (AURORADEMO_PNG=FILE saves the last frame)
      keys: f cycles the folder type, q / Escape quit
    Rendering: source-over alpha only, as the original. Gradients are linear in the path's bounding box (isolines
    perpendicular in bbox space for the pane, in path space for the desktop), every animation is evaluated from one monotonic clock, opacity groups are composited as
@@ -94,23 +98,26 @@ static cairo_pattern_t *paint(const struct au_paint *p, const double *bb, unsign
     return pat;
 }
 
+static const double *fixed_x;   /* set while building sprites: the animated X of every translate, instead of its animation */
+
+/* one transform step as a matrix (centres are pivots) */
+static void step(const struct au_scene *s, const struct au_step *st, double t, cairo_matrix_t *S) {
+    switch (st->type) {
+    case AU_T: cairo_matrix_init_translate(S, st->anim < 0 ? st->a : fixed_x ? fixed_x[st->anim] : anim(&s->anims[st->anim], t), st->b); break;
+    case AU_R: cairo_matrix_init_rotate(S, st->a * M_PI / 180); break;
+    case AU_S: cairo_matrix_init_scale(S, st->a, st->b); break;
+    default:   cairo_matrix_init(S, 1, tan(st->b * M_PI / 180), tan(st->a * M_PI / 180), 1, 0, 0);
+    }
+    if (st->cx || st->cy) {
+        cairo_matrix_t a, b; cairo_matrix_init_translate(&a, -st->cx, -st->cy); cairo_matrix_init_translate(&b, st->cx, st->cy);
+        cairo_matrix_multiply(S, &a, S); cairo_matrix_multiply(S, S, &b);
+    }
+}
+
 static void layer(cairo_t *cr, const struct au_scene *s, const struct au_layer *L, double t, unsigned tint, double alpha) {
     cairo_matrix_t M, S;
     cairo_matrix_init_identity(&M);
-    for (int i = 0; i < L->nsteps; i++) {           /* application order: the first step touches the points first */
-        const struct au_step *st = &L->steps[i];
-        switch (st->type) {
-        case AU_T: cairo_matrix_init_translate(&S, st->anim >= 0 ? anim(&s->anims[st->anim], t) : st->a, st->b); break;
-        case AU_R: cairo_matrix_init_rotate(&S, st->a * M_PI / 180); break;
-        case AU_S: cairo_matrix_init_scale(&S, st->a, st->b); break;
-        default:   cairo_matrix_init(&S, 1, tan(st->b * M_PI / 180), tan(st->a * M_PI / 180), 1, 0, 0);
-        }
-        if (st->cx || st->cy) {
-            cairo_matrix_t a, b; cairo_matrix_init_translate(&a, -st->cx, -st->cy); cairo_matrix_init_translate(&b, st->cx, st->cy);
-            cairo_matrix_multiply(&S, &a, &S); cairo_matrix_multiply(&S, &S, &b);
-        }
-        cairo_matrix_multiply(&M, &M, &S);
-    }
+    for (int i = 0; i < L->nsteps; i++) { step(s, &L->steps[i], t, &S); cairo_matrix_multiply(&M, &M, &S); }
     cairo_save(cr);
     cairo_transform(cr, &M);
     const double *p = L->pts;
@@ -128,7 +135,7 @@ static void layer(cairo_t *cr, const struct au_scene *s, const struct au_layer *
     cairo_restore(cr);
 }
 
-static void frame(cairo_t *cr, const struct au_scene *s, const struct folder *fo, double W, double H, double t) {
+static void background(cairo_t *cr, const struct folder *fo, double W) {
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
     if (fo) {      /* the pane band: horizontal edge-centre-edge under the aurora */
         cairo_pattern_t *b = cairo_pattern_create_linear(0, 0, W, 0);
@@ -137,6 +144,10 @@ static void frame(cairo_t *cr, const struct au_scene *s, const struct folder *fo
         cairo_set_source(cr, b); cairo_paint(cr); cairo_pattern_destroy(b);
     } else { cairo_set_source_rgb(cr, 0, 0, 0); cairo_paint(cr); }
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+}
+
+static void frame(cairo_t *cr, const struct au_scene *s, const struct folder *fo, double W, double H, double t) {
+    background(cr, fo, W);
     cairo_save(cr);
     cairo_rectangle(cr, 0, 0, W, H); cairo_clip(cr);
     cairo_scale(cr, W / s->w, H / s->h);
@@ -181,24 +192,146 @@ static void render(cairo_surface_t *back, const struct au_scene *s, const struct
     cairo_surface_mark_dirty(back);
 }
 
+/* The sprite player (--sprites; the pane scene, whose animations are all an X translation or an opacity): consecutive layers
+   that move together (the same animated translate, the same linear steps after it) and fade with nothing of their own are a
+   run; each run is rendered once with cairo into an ARGB sprite with room for its travel, the static layers at the bottom into
+   the base with the band. A frame is the base copied, then each run composited at its offset (bilinear when fractional) and
+   opacity. Rebuilt on a resize or a folder change. A layer that fades has a run of its own: a fade of two overlapping layers
+   is not the fade of their sum. Opacity groups (the desktop scene) are not handled: the scene then plays as vectors. */
+#define MAXRUNS 64
+struct run { cairo_surface_t *sprite; int anim, opacity; double ux, uy, ref, ml, mt; };
+struct sprites { int W, H, n; const struct folder *fo; cairo_surface_t *base; struct run r[MAXRUNS]; size_t bytes; };
+
+static void sprites_free(struct sprites *sp) {
+    if (sp->base) cairo_surface_destroy(sp->base);
+    for (int i = 0; i < sp->n; i++) cairo_surface_destroy(sp->r[i].sprite);
+    sp->base = NULL; sp->n = 0; sp->bytes = 0;
+}
+
+static void anim_range(const struct au_anim *a, double *lo, double *hi) {
+    *lo = *hi = a->nkeys ? a->kv[0] : a->from;
+    for (int i = 0; i < (a->nkeys ? a->nkeys : 2); i++) {
+        double v = a->nkeys ? a->kv[i] : i ? a->to : a->from;
+        if (v < *lo) *lo = v;
+        if (v > *hi) *hi = v;
+    }
+}
+
+/* a layer's motion: the animation of its animated translate (-1: none) and where one unit of it moves the layer in scene
+   units (the linear part of the steps after it); 0 when it has two animated steps */
+static int motion(const struct au_scene *s, const struct au_layer *L, int *an, double *ux, double *uy) {
+    int k = -1;
+    for (int i = 0; i < L->nsteps; i++)
+        if (L->steps[i].type == AU_T && L->steps[i].anim >= 0) { if (k >= 0) return 0; k = i; }
+    *an = k < 0 ? -1 : L->steps[k].anim; *ux = 1; *uy = 0;
+    if (k < 0) return 1;
+    cairo_matrix_t M, S; cairo_matrix_init_identity(&M);
+    for (int i = k + 1; i < L->nsteps; i++) { step(s, &L->steps[i], 0, &S); cairo_matrix_multiply(&M, &M, &S); }
+    cairo_matrix_transform_distance(&M, ux, uy);
+    return 1;
+}
+
+static int sprites_build(struct sprites *sp, const struct au_scene *s, const struct folder *fo, int W, int H) {
+    sprites_free(sp);
+    for (int g = 0; g < s->ngroups; g++) if (s->groups[g].opacity_anim >= 0) return 0;
+    double fx[s->nanims > 0 ? s->nanims : 1], lo, hi, sx = W / s->w, sy = H / s->h;
+    for (int a = 0; a < s->nanims; a++) { anim_range(&s->anims[a], &lo, &hi); fx[a] = lo; }
+    fixed_x = fx;
+    sp->W = W; sp->H = H; sp->fo = fo;
+    sp->base = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+    cairo_t *cr = cairo_create(sp->base);
+    background(cr, fo, W);
+    cairo_rectangle(cr, 0, 0, W, H); cairo_clip(cr); cairo_scale(cr, sx, sy);
+    int i = 0, an, ok = 1; double ux, uy;
+    for (; i < s->nlayers; i++) {     /* the static layers at the bottom: the base */
+        const struct au_layer *L = &s->layers[i];
+        if (L->collapsed) continue;
+        if (!motion(s, L, &an, &ux, &uy)) { ok = 0; break; }
+        if (an >= 0 || L->opacity_anim >= 0) break;
+        layer(cr, s, L, 0, fo ? fo->aurora : 0, 1);
+    }
+    cairo_destroy(cr);
+    sp->bytes = (size_t)cairo_image_surface_get_stride(sp->base) * H;
+    while (ok && i < s->nlayers) {
+        if (s->layers[i].collapsed) { i++; continue; }
+        if (sp->n == MAXRUNS) { ok = 0; break; }
+        struct run *r = &sp->r[sp->n];
+        motion(s, &s->layers[i], &r->anim, &r->ux, &r->uy);
+        r->opacity = s->layers[i].opacity_anim;
+        int j = i + 1, a2; double ux2, uy2;
+        if (r->opacity < 0)
+            for (; j < s->nlayers; j++) {
+                const struct au_layer *L = &s->layers[j];
+                if (L->collapsed) continue;
+                if (!motion(s, L, &a2, &ux2, &uy2) || a2 != r->anim || L->opacity_anim >= 0 || fabs(ux2 - r->ux) > 1e-9
+                    || fabs(uy2 - r->uy) > 1e-9) break;
+            }
+        lo = hi = 0;
+        if (r->anim >= 0) anim_range(&s->anims[r->anim], &lo, &hi);
+        r->ref = lo; r->ux *= sx; r->uy *= sy;
+        double span = hi - lo, ox = r->ux * span, oy = r->uy * span;   /* the travel: the offset runs from 0 to (ox, oy) */
+        r->ml = ceil(fmax(0, ox)); r->mt = ceil(fmax(0, oy));
+        int sw = W + r->ml + ceil(fmax(0, -ox)), sh = H + r->mt + ceil(fmax(0, -oy));
+        r->sprite = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw, sh);
+        cr = cairo_create(r->sprite);
+        cairo_translate(cr, r->ml, r->mt);
+        if (r->uy == 0) { cairo_rectangle(cr, -r->ml, 0, sw, H); cairo_clip(cr); }   /* the vector frame's clip to the window's rows */
+        cairo_scale(cr, sx, sy);
+        for (int k = i; k < j; k++) if (!s->layers[k].collapsed) layer(cr, s, &s->layers[k], 0, fo ? fo->aurora : 0, 1);
+        cairo_destroy(cr);
+        sp->bytes += (size_t)cairo_image_surface_get_stride(r->sprite) * sh;
+        sp->n++; i = j;
+    }
+    fixed_x = NULL;
+    if (!ok) sprites_free(sp);
+    return ok;
+}
+
+static void sprites_frame(cairo_surface_t *back, const struct sprites *sp, const struct au_scene *s, double t) {
+    cairo_t *cr = cairo_create(back);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE); cairo_set_source_surface(cr, sp->base, 0, 0); cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    for (int i = 0; i < sp->n; i++) {
+        const struct run *r = &sp->r[i];
+        double a = r->opacity >= 0 ? anim(&s->anims[r->opacity], t) : 1;
+        if (a < 1. / 512) continue;
+        double d = r->anim >= 0 ? anim(&s->anims[r->anim], t) - r->ref : 0;
+        cairo_set_source_surface(cr, r->sprite, r->ux * d - r->ml, r->uy * d - r->mt);
+        if (a < 1) cairo_paint_with_alpha(cr, a); else cairo_paint(cr);
+    }
+    cairo_destroy(cr);
+}
+
+static double cputime(void) { struct timespec ts; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9; }
+
+static int usage(void) {
+    fprintf(stderr, "usage: aurorademo [pane [FOLDER] | desktop] [--size WxH] [--fps N] [--threads N] [--sprites] [--stats] [-s SPEED]\n"
+                    "                  [-f] [-t SEC] [-b FRAMES]\n");
+    return 2;
+}
+
 int main(int argc, char **argv) {
-    int pane = 1, fi = 2, W = 0, H = 0, full = 0, bench = 0, nt = sysconf(_SC_NPROCESSORS_ONLN); double speed = 1, t0 = 0;
+    int pane = 1, fi = 2, W = 0, H = 0, full = 0, bench = 0, nt = sysconf(_SC_NPROCESSORS_ONLN), fps = 30, stats = 0, use_sprites = 0;
+    double speed = 1, t0 = 0;
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "pane")) pane = 1;
-        else if (!strcmp(argv[i], "desktop")) pane = 0;
-        else if (!strcmp(argv[i], "-s") && i + 1 < argc) speed = atof(argv[++i]);
-        else if (!strcmp(argv[i], "-t") && i + 1 < argc) t0 = atof(argv[++i]);
-        else if (!strcmp(argv[i], "-b") && i + 1 < argc) bench = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "-w") && i + 1 < argc && sscanf(argv[i + 1], "%dx%d", &W, &H) == 2) i++;
-        else if (!strcmp(argv[i], "-j") && i + 1 < argc) nt = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "-f")) full = 1;
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(a, "pane")) pane = 1;
+        else if (!strcmp(a, "desktop")) pane = 0;
+        else if (!strcmp(a, "-s") && v) speed = atof(argv[++i]);
+        else if (!strcmp(a, "-t") && v) t0 = atof(argv[++i]);
+        else if (!strcmp(a, "-b") && v) bench = atoi(argv[++i]);
+        else if ((!strcmp(a, "-w") || !strcmp(a, "--size")) && v && sscanf(v, "%dx%d", &W, &H) == 2 && W > 0 && H > 0) i++;
+        else if ((!strcmp(a, "-j") || !strcmp(a, "--threads")) && v && atoi(v) > 0) nt = atoi(argv[++i]);
+        else if (!strcmp(a, "--fps") && v && atoi(v) >= 1 && atoi(v) <= 240) fps = atoi(argv[++i]);
+        else if (!strcmp(a, "--stats")) stats = 1;
+        else if (!strcmp(a, "--sprites")) use_sprites = 1;
+        else if (!strcmp(a, "-f")) full = 1;
         else {
-            int k = 0; while (k < NFOLDERS && strcmp(argv[i], folders[k].name)) k++;
-            if (k == NFOLDERS) { fprintf(stderr, "usage: aurorademo [pane [FOLDER] | desktop] [-s SPEED] [-w WxH] [-f] [-t SEC] [-j N] [-b N]\n"); return 2; }
+            int k = 0; while (k < NFOLDERS && strcmp(a, folders[k].name)) k++;
+            if (k == NFOLDERS) return usage();
             fi = k;
         }
     }
-    if (nt < 1) nt = 1;
     if (nt > 16) nt = 16;
     const struct au_scene *s = pane ? PANE_SCENE : DESKTOP_SCENE;
     if (!s) {
@@ -209,11 +342,22 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (W <= 0 || H <= 0) { W = pane ? 1000 : 800; H = pane ? 148 : 600; }
+    struct sprites sp = {0};
+    const struct folder *fo = pane ? &folders[fi] : NULL;
     if (bench) {           /* offscreen: the drawing cost alone */
         cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
         double a = now();
-        for (int n = 0; n < bench; n++) render(img, s, pane ? &folders[fi] : NULL, W, H, t0 + n / 30. * speed, nt);
-        printf("%s %dx%d, %d thread%s: %.2f ms/frame\n", pane ? "pane" : "desktop", W, H, nt, nt > 1 ? "s" : "", (now() - a) * 1000 / bench);
+        if (use_sprites) {
+            if (!sprites_build(&sp, s, fo, W, H)) { fprintf(stderr, "aurorademo: this scene cannot be played as sprites\n"); return 1; }
+            printf("sprites built in %.2f ms: %d runs, %.1f MB\n", (now() - a) * 1000, sp.n, sp.bytes / 1048576.);
+            a = now();
+        }
+        for (int n = 0; n < bench; n++) {
+            double t = t0 + n / (double)fps * speed;
+            if (use_sprites) sprites_frame(img, &sp, s, t); else render(img, s, fo, W, H, t, nt);
+        }
+        printf("%s %dx%d, %s: %.2f ms/frame\n", pane ? "pane" : "desktop", W, H, use_sprites ? "sprites" : nt > 1 ? "threads" : "1 thread",
+               (now() - a) * 1000 / bench);
         if (getenv("AURORADEMO_PNG")) cairo_surface_write_to_png(img, getenv("AURORADEMO_PNG"));
         return 0;
     }
@@ -232,25 +376,42 @@ int main(int argc, char **argv) {
     XMapWindow(dpy, win);
     cairo_surface_t *xs = cairo_xlib_surface_create(dpy, win, vis, W, H);
     cairo_surface_t *back = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);   /* the back buffer: no flicker */
-    double start = now(), next = start;
+    if (use_sprites && !sprites_build(&sp, s, fo, W, H)) {
+        fprintf(stderr, "aurorademo: this scene cannot be played as sprites: vectors\n"); use_sprites = 0; }
+    double start = now(), next = start, period = 1. / fps;
+    double st_at = start, st_cpu = cputime(), st_ms = 0, st_max = 0; int st_n = 0;   /* --stats over the last second */
     for (;;) {
         while (XPending(dpy)) {
             XEvent e; XNextEvent(dpy, &e);
             if (e.type == ConfigureNotify && (e.xconfigure.width != W || e.xconfigure.height != H)) {
                 W = e.xconfigure.width; H = e.xconfigure.height; cairo_xlib_surface_set_size(xs, W, H);
                 cairo_surface_destroy(back); back = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+                if (use_sprites) sprites_build(&sp, s, fo, W, H);
             } else if (e.type == KeyPress) {
                 KeySym ks = XLookupKeysym(&e.xkey, 0);
                 if (ks == XK_q || ks == XK_Escape) return 0;
-                if (ks == XK_f && pane) { fi = (fi + 1) % NFOLDERS; snprintf(title, sizeof title, "aurorademo: pane %s", folders[fi].name); XStoreName(dpy, win, title); }
+                if (ks == XK_f && pane) {
+                    fi = (fi + 1) % NFOLDERS; fo = &folders[fi];
+                    snprintf(title, sizeof title, "aurorademo: pane %s", folders[fi].name); XStoreName(dpy, win, title);
+                    if (use_sprites) sprites_build(&sp, s, fo, W, H);
+                }
             } else if (e.type == ClientMessage && (Atom)e.xclient.data.l[0] == del) return 0;
         }
         double tnow = now();
         if (tnow >= next) {
-            render(back, s, pane ? &folders[fi] : NULL, W, H, t0 + (tnow - start) * speed, nt);
+            double t = t0 + (tnow - start) * speed;
+            if (use_sprites) sprites_frame(back, &sp, s, t); else render(back, s, fo, W, H, t, nt);
             cairo_t *cr = cairo_create(xs); cairo_set_source_surface(cr, back, 0, 0); cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
             cairo_paint(cr); cairo_destroy(cr); cairo_surface_flush(xs); XFlush(dpy);
-            next += 1 / 30.; if (next < tnow) next = tnow + 1 / 30.;
+            next += period; if (next < tnow) next = tnow + period;
+            double ms = (now() - tnow) * 1000;
+            if (stats && tnow - st_at >= 1 && st_n) {   /* the frames begun in the second before this one */
+                double c = cputime();
+                fprintf(stderr, "aurorademo: %.1f fps, %.2f ms a frame (max %.2f ms), CPU %.2f ms a frame, %s %dx%d\n", st_n / (tnow - st_at),
+                        st_ms / st_n, st_max, (c - st_cpu) * 1000 / st_n, use_sprites ? "sprites" : nt > 1 ? "threads" : "1 thread", W, H);
+                st_at = tnow; st_cpu = c; st_ms = st_max = 0; st_n = 0;
+            }
+            st_ms += ms; if (ms > st_max) st_max = ms; st_n++;
             continue;
         }
         fd_set fds; FD_ZERO(&fds); FD_SET(ConnectionNumber(dpy), &fds);
