@@ -71,6 +71,8 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   start_compose) would let them follow Shell.start_icon.
 
 ## Dialogs and wux
+- 2026-12-13 wux sets no _NET_WM_PID or WM_CLIENT_MACHINE on its windows (xdotool search --pid finds nothing), and IsIconic is
+  always FALSE: a program cannot tell it is minimized (plan/AURORA.md step 1).
 - 2026-11-16 An Alt accelerator (TranslateAcceleratorW) loses the next key: DefWindowProc never sees the other key go down, so the
   Alt release enters the menu bar (wux/w32/defwnd.cpp g_menu_sys_key); luxfind passes the WM_SYSKEYDOWN on as a workaround.
 - 2026-11-01 Appearance's style list shows a DisplayName outside Latin-1 as '?' (zxbiyao's 诛仙主题之碧瑶版(绿色) as
@@ -96,6 +98,9 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   xdotool's burst press+release past a synchronous grab, as menus.sh works around) (check with a real mouse).
 
 ## luxshell
+- 2026-12-13 The power tile's charging pulse (8 Hz while charging on AC) and the clock's second hand make the compositor repaint
+  the whole screen 9 times a second (use-damage = false): idle picom 31.7 % (aero4074, lab glx) / Xvfb 41 % (xrender), 1 % without luxshell.
+- 2026-12-13 luxshell's RSS grows 29 -> 37 MB over 1600 focus changes, levelling off (plan/AURORA.md); check it does stop.
 - 2026-11-13 The taskbar view's tiles (taskbar_tiles) cannot be removed by the user.
 - 2026-11-14 Font linking's table (share/fonts/fontlink.ini) is not loaded by luxshell, luxnav or luxwm's ut_ text: call
   ut_load_font_links(lhde_data_find("fonts/fontlink.ini")) at startup beside ut_add_font_dir.
@@ -126,6 +131,9 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   too: a source ini key (author = reactos, ...) would say whose they are.
 
 ## Applications and file types
+- 2026-12-13 flxp-startmenu (~0.34 MB) and mupf (~0.5-1 MB) grow with every theme round trip, not levelling off over 15 (plan/AURORA.md).
+- 2026-12-13 mupf in aap's session: 154 MB after 14 days, 263 MB (peak 361) after 11, with a 64 MB store; luxfind 298 MB anonymous
+  after 84 minutes. One sample each, not yet a leak: sample them over days.
 - 2026-11-16 roles.ini's pdf role hands its PostScript, EPS and DjVu types to the role's program whatever it opens: mupf (and
   mupdf before it) open neither; the role wants a per-type fallback to a program that claims the type.
 - 2026-11-16 mupf: before its window is shown the view's client width reads 37519616 (MUPF_TRACE's first `view` lines, from

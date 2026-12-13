@@ -4,8 +4,6 @@ Visions and wishes, one line each, with the date and who said it (aap unless mar
 becomes a plan file (plan/NAME.md, with a status line) when work on it starts, and leaves this list then.
 
 ## Themes and the look
-- 2026-10-31 aap: the aurora example (examples/aurorademo.c) in the Longhorn flxp as an option: the PDC 2003 4050 demo's last
-  piece; decide its extracted folder colour table (Aurora.c_rgColorMap) then.
 - 2026-10-31 aap: the Slate vision and Metal vision themes (share/themes/*.theme.todo).
 - 2026-10-31 aap: a graphical theme installer and a desktop with nothing imported: plan/THEMING.md.
 - 2026-11-13 aap: the colour label as an icon overlay badge, XP's idiom (a dot of 8-10 px with a 1 px dark edge at the icon's

@@ -7,7 +7,7 @@ next things, new decisions) and changes the date above; agents do not write stat
 per entry: the detail is in the docs (how it works), plan/*.md (what is planned) and git log (what changed). -->
 
 Files here: plan/BUGS.md (one line per concrete item), plan/IDEAS.md (wishes), and one design file per undertaking:
-plan/CATALOGUE-PROPOSAL.md, plan/CATALOGUE-REMOTE-PHOTOS.md, plan/METADATA.md, plan/THEMING.md, plan/UTF8-API.md.
+plan/AURORA.md, plan/CATALOGUE-PROPOSAL.md, plan/CATALOGUE-REMOTE-PHOTOS.md, plan/METADATA.md, plan/THEMING.md, plan/UTF8-API.md.
 
 ## What works
 Done and covered by `make check` unless a line says otherwise.
@@ -80,7 +80,8 @@ Done and covered by `make check` unless a line says otherwise.
 
 ## Next
 1. lhde-remote over ssh (one Python file, FreeBSD 13.1-safe) and flxp's provider, tested against indra and soma (step 3).
-2. The aurora in flxp, the PDC 2003 4050 demo's last piece (plan/IDEAS.md; it gets a plan file when started).
+2. The aurora in flxp, the PDC 2003 4050 demo's last piece: plan/AURORA.md (measured and designed; step 0, the compositor's
+   cost on the GPU, decides the default).
 3. Publish the free pack release (plan/BUGS.md "Repository").
 4. VM screenshots of 4051's library views (All Pictures and Videos, All Documents opened, with results) and of XP's Search
    Companion results, so luxfind's look can be measured (it is a choice now; docs/CATALOGUE.md "luxfind").
