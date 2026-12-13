@@ -56,6 +56,7 @@ printf '[theme]\nname = %s\n' $theme > $T/home/.config/lhde/settings.ini
 command -v xprop >/dev/null 2>&1 && xprop -root -f _LH_THEME 8u -set _LH_THEME $theme
 
 traced() { grep -q -- "$1" $T/out.log; }
+traced_f() { grep -qF -- "$1" $T/out.log; }   # (a fixed string: the regular expressions)
 last() { grep "^$1 " $T/out.log | tail -1 | sed "s/^$1 //"; }
 status_has() { last status | grep -q -- "$1"; }
 run() {
@@ -79,6 +80,26 @@ want=$($C find t --name note-012 --quiet | wc -l | tr -d ' ')
 wait_for 20 status_has "^$want items" && ok "as typed: note-012 gives $want" || bad "as typed: [$(last status)], want $want items"
 xdotool key alt+n BackSpace
 wait_for 20 status_has "$(n_fmt $all) items" && ok "cleared: everything again" || bad "cleared: [$(last status)]"
+# a regular expression (Alt+X checks the box): one with a literal part, one without, one that is not one; Enter keeps it
+re='^note-01[0-2]3\.txt$'
+xdotool key alt+x; xdotool type --delay 20 "$re"
+want=$($C find t --name-re "$re" --quiet | wc -l | tr -d ' ')
+wait_for 20 status_has "^$want items" && ok "a regular expression: $re gives $want" || bad "regex: [$(last status)], want $want items"
+traced_f "query name=$re regex=1 case=0" && ok "the query is a regular expression" || bad "no regex query traced"
+xdotool key Return
+wait_for 10 traced_f "remembered $re" && ok "Enter remembers it" || bad "not remembered"
+grep -q "^how1 = regex" $T/home/.local/state/lhde/luxfind.ini 2>/dev/null && ok "luxfind.ini keeps it" || bad "luxfind.ini: [$(cat $T/home/.local/state/lhde/luxfind.ini 2>&1)]"
+xdotool key alt+n BackSpace; xdotool type --delay 20 '^IMG_[0-9]+5\.'
+want=$($C find t --name-re '^IMG_[0-9]+5\.' --quiet | wc -l | tr -d ' ')
+wait_for 20 status_has "^$want items" && ok "no literal part: $want items" || bad "no literal part: [$(last status)], want $want"
+grep '^status' $T/out.log | grep -q "Matching every name" && ok "the status bar said every name is matched" \
+    || echo "note: the scan was over before a status line said so"
+xdotool key alt+n BackSpace; xdotool type --delay 20 'note-(01'
+wait_for 20 status_has "^Not a regular expression" && ok "not a regular expression: said" || bad "bad regex: [$(last status)]"
+xdotool key alt+h
+wait_for 10 traced "case=1\|regex=1 bad" && ok "Alt+H checks Match case" || bad "Match case: $(grep '^query' $T/out.log | tail -1)"
+xdotool key alt+h alt+x alt+n BackSpace
+wait_for 20 status_has "$(n_fmt $all) items" && ok "cleared again" || bad "cleared again: [$(last status)]"
 xdotool key alt+t; xdotool type --delay 20 "holiday"; xdotool key Return
 want=$($C find t --tag holiday --quiet | wc -l | tr -d ' ')
 wait_for 20 status_has "^$want items" && ok "a tag: holiday gives $want" || bad "a tag: [$(last status)], want $want"
@@ -88,6 +109,17 @@ if [ -n "$LUXFIND_SHOT" ] && command -v import >/dev/null 2>&1; then
     wait_for 20 status_has "items" && sleep 1
     import -window root "$LUXFIND_SHOT" 2>/dev/null && ok "screenshot $LUXFIND_SHOT"
 fi
+quit
+
+# ---- the name box's drop-down after a new start ------------------------------------------------------------------------------
+run --root t
+# the drop-down: the last queries, the newest first, a pick runs it as it was (a regular expression)
+wait_for 10 traced "^history " && ok "history: $(last history)" || bad "no history line"
+xdotool key alt+n; xdotool key F4 Down Return
+wait_for 10 traced_f "query name=$re regex=1" && ok "picked from the drop-down: a regular expression again" \
+    || bad "drop-down: $(grep '^query' $T/out.log | tail -2 | tr '\n' ' ')"
+want=$($C find t --name-re "$re" --quiet | wc -l | tr -d ' ')
+wait_for 20 status_has "^$want items" && ok "the pick gives $want" || bad "the pick: [$(last status)], want $want"
 quit
 
 # ---- an edit while the root cannot be reached, then the commit --------------------------------------------------------------

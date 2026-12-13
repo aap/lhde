@@ -1116,7 +1116,13 @@ the images role ("File types and programs"), so a double click on a picture open
 
 `luxfind` (Super+F, the start panel's Search, the Explorer's Search for files or folders) finds files in the catalogues
 (docs/CATALOGUE.md: `lhde-cat add-root`, `import-du`, `index`) without touching the files: type a part of a name and the
-list follows as you type, with the count of matches in the status bar; Tags narrows to files carrying every tag given
+list follows as you type, with the count of matches in the status bar. With Regular expression checked (Alt+X) the name
+box takes a POSIX extended regular expression over the name (`photo.*\.jpe?g$`, `^[0-9]{8}_`), case ignored unless Match
+case is checked (Alt+H); one with a literal part of three characters or more (`photo` in the first) is looked up in the
+name index, one without is matched against every name, which the status bar says while it counts, and one that is not
+an expression is said there too. The name box's drop-down holds the last ten queries with how they were matched (kept
+when Enter is pressed in the pane, a result is opened or the window closes; `~/.local/state/lhde/luxfind.ini`, `[history]`
+`name1` .. `name10`, `how1` .. `how10`: `regex`, `case`); `luxfind --regex RE [--case]` starts with one. Tags narrows to files carrying every tag given
 (Enter or a pick from its list), Type to folders, pictures, music, video, documents or a MIME type, Look in to one root or a
 folder under it (`luxfind DIR` starts there). Double click or Enter opens a result as the Explorer would, the context menu is
 the Explorer's with Open Containing Folder. A root whose directory does not answer (an NFS mount of a machine that is off)

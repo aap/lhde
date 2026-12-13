@@ -10,9 +10,12 @@
 //
 // What it does, besides showing:
 //   - the name box searches as typed (250 ms after the last key), a part of the name, ASCII case ignored, every
-//     catalogue's name index (lhcat_query.name); Type, Tags (all of them must hold) and Look in (every root, one, or a
-//     folder under one: Browse...) narrow it; an empty query lists everything. A page of 2,000 rows, more as the list
-//     is scrolled to its end; a column header click sorts what is loaded.
+//     catalogue's name index (lhcat_query.name); with Regular expression checked a POSIX extended regular expression
+//     over the name (lhcat_query.name_re; Match case: re_case), the status bar saying when it has no literal part and
+//     every name is matched. Its drop-down holds the last ten queries (luxfind.ini in the state directory). Type, Tags
+//     (all of them must hold) and Look in (every root, one, or a folder under one: Browse...) narrow it; an empty query
+//     lists everything. A page of 2,000 rows, more as the list is scrolled to its end; a column header click sorts what
+//     is loaded.
 //   - double click and Enter open as the Explorer opens (verbs::run(ID_OPEN)) when the root's directory answers a stat
 //     (model.h Reach, on a thread of its own: never the UI's); a root that does not answer is said in the status bar and
 //     a message box says why an open cannot be done. Open Containing Folder is flxp --select.
@@ -50,6 +53,9 @@ static std::string WuxWindowText(HWND h)
     return WuxUtf8((const WCHAR*)w.c_str());
 }
 #include "model.h"
+extern "C" {
+#include "lhde/settings.h"
+}
 #undef min
 #undef max
 
@@ -58,12 +64,14 @@ namespace {
 using shell::Item;
 
 enum {
-    IDC_NAME = 1001, IDC_TAGS, IDC_TYPE, IDC_LOOKIN, IDC_BROWSE, IDC_TAGSEL, IDC_COMMIT, IDC_LIST, IDC_STATUS,
+    IDC_NAME = 1001, IDC_TAGS, IDC_TYPE, IDC_LOOKIN, IDC_BROWSE, IDC_TAGSEL, IDC_COMMIT, IDC_LIST, IDC_STATUS, IDC_REGEX,
+    IDC_CASE,
     ID_LF_OPENFOLDER = 2001, ID_LF_COMMIT_FIRST = 2100, ID_LF_VIEW_DETAILS = 2200, ID_LF_VIEW_THUMBS, ID_LF_CLOSE,
-    ID_LF_SELECTALL, ID_LF_FOCUSNAME, ID_LF_FOCUSTAGS, ID_LF_FOCUSTYPE, ID_LF_FOCUSLOOKIN,
+    ID_LF_SELECTALL, ID_LF_FOCUSNAME, ID_LF_FOCUSTAGS, ID_LF_FOCUSTYPE, ID_LF_FOCUSLOOKIN, ID_LF_REGEX, ID_LF_CASE,
     WM_LF_RESULTS = WM_APP + 0x51, WM_LF_REACH, WM_LF_COMMITTED,
     TIMER_QUERY = 1, TIMER_MORE = 2, TIMER_REACH = 3,
     PANE_W = 230,
+    HISTORY_MAX = 10,
 };
 
 struct Committed { std::string root, text; bool ok; };
@@ -77,6 +85,7 @@ struct Find : browser::Browser {
 struct G {
     HWND wnd = nullptr, pane = nullptr, status = nullptr;
     HWND name = nullptr, tags = nullptr, type = nullptr, lookin = nullptr, browse = nullptr, tagsel = nullptr, commit = nullptr;
+    HWND regex = nullptr, match_case = nullptr;
     std::vector<HWND> labels;
     HFONT font = nullptr;
     Find b;
@@ -93,6 +102,10 @@ struct G {
     // the Tags box narrows the results by what was chosen from its list or ended with Enter; what is typed alone is
     // what Tag Selected adds (so typing a new tag does not empty the list it is meant for)
     std::string applied_tags;
+    // the name box's drop-down: the last queries, the newest first, with how they were matched
+    struct Past { std::string text; bool regex = false, match_case = false; };
+    std::vector<Past> history;
+    std::string bad_regex;                // the name is not a regular expression: what regcomp said
 } g;
 
 void trace(const char* fmt, ...)
@@ -152,10 +165,13 @@ void update_status()
 {
     std::string count;
     int64_t shown = (int64_t)g.b.items.size();
-    if (!g.st.note.empty()) count = g.st.note;
+    if (!g.bad_regex.empty()) count = "Not a regular expression: " + g.bad_regex;
+    else if (!g.st.note.empty()) count = g.st.note;
     else if (g.st.count >= 0 && shown >= g.st.count) count = thousands(g.st.count) + (g.st.count == 1 ? " item" : " items");
     else if (g.st.count >= 0) count = thousands(shown) + " of " + thousands(g.st.count) + " items";
     else count = thousands(shown) + (g.st.done ? (shown == 1 ? " item" : " items") : " items so far (counting...)");
+    if (g.bad_regex.empty() && g.st.scan && g.st.count < 0)
+        count += "  Matching every name (the expression has no literal part of 3 characters)";
     if (!g.st.error.empty()) count += "  " + g.st.error;
     std::string roots;
     for (const luxfind::Root& r : g.roots) {
@@ -290,20 +306,122 @@ std::string type_query()
     return typed;   // a MIME type or a group typed ("image/png", "text/*")
 }
 
+bool checked(HWND h) { return SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED; }
+
 void run_query()
 {
     KillTimer(g.wnd, TIMER_QUERY);
     luxfind::Query q;
-    q.name = shell::trim(text_of(g.name));
+    q.regex = checked(g.regex);
+    q.match_case = checked(g.match_case);
+    q.name = q.regex ? text_of(g.name) : shell::trim(text_of(g.name));   // (a space may be part of an expression)
+    g.bad_regex.clear();
+    if (q.regex && !q.name.empty() && !luxfind::regex_ok(q.name, q.match_case, &g.bad_regex)) {
+        trace("query regex=1 bad %s", g.bad_regex.c_str());
+        g.search->stop();
+        take_results();
+        return;
+    }
     q.type = type_query();
     q.tags = g.applied_tags;
     int li = (int)SendMessageW(g.lookin, CB_GETCURSEL, 0, 0);
     if (li >= 0 && li < (int)g.looks.size()) { q.root = g.looks[(size_t)li].root; q.in = g.looks[(size_t)li].in; }
-    trace("query name=%s type=%s tags=%s root=%s in=%s", q.name.c_str(), q.type.c_str(), q.tags.c_str(), q.root.c_str(), q.in.c_str());
+    trace("query name=%s regex=%d case=%d type=%s tags=%s root=%s in=%s", q.name.c_str(), (int)q.regex, (int)q.match_case,
+          q.type.c_str(), q.tags.c_str(), q.root.c_str(), q.in.c_str());
     g.search->start(q);
 }
 
 void query_soon() { SetTimer(g.wnd, TIMER_QUERY, 250, nullptr); }
+
+// ---- the name box's history -------------------------------------------------------------------------------------------------
+
+std::string state_path()
+{
+    char buf[4096];
+    return lhde_state_file("luxfind.ini", buf, sizeof buf) ? buf : "";
+}
+
+void fill_history()
+{
+    while (SendMessageW(g.name, CB_GETCOUNT, 0, 0) > 0) SendMessageW(g.name, CB_DELETESTRING, 0, 0);   // (the text stays)
+    for (const G::Past& p : g.history) SendMessageW(g.name, CB_ADDSTRING, 0, (LPARAM)Wide(p.text).c_str());
+}
+
+void load_history()
+{
+    g.history.clear();
+    lhde_ini* ini = lhde_ini_load(state_path().c_str());
+    if (!ini) return;
+    for (int i = 1; i <= HISTORY_MAX; i++) {
+        char key[32], buf[2048], how[64];
+        snprintf(key, sizeof key, "name%d", i);
+        if (!lhde_ini_get(ini, "history", key, buf, sizeof buf) || !*buf) continue;
+        G::Past p;
+        p.text = buf;
+        snprintf(key, sizeof key, "how%d", i);
+        if (lhde_ini_get(ini, "history", key, how, sizeof how)) {
+            p.regex = strstr(how, "regex") != nullptr;
+            p.match_case = strstr(how, "case") != nullptr;
+        }
+        g.history.push_back(p);
+    }
+    lhde_ini_free(ini);
+    trace("history %zu%s%s", g.history.size(), g.history.empty() ? "" : ": ", g.history.empty() ? "" : g.history[0].text.c_str());
+}
+
+void save_history()
+{
+    std::string path = state_path();
+    if (path.empty()) return;
+    lhde_ini* ini = lhde_ini_load(path.c_str());
+    if (!ini) ini = lhde_ini_new();
+    lhde_ini_header(ini, "; what luxfind remembers (docs/USAGE.md \"luxfind\"): the name box's last queries, the newest first");
+    for (int i = 1; i <= HISTORY_MAX; i++) {
+        char key[32], how[32];
+        const G::Past* p = i <= (int)g.history.size() ? &g.history[(size_t)i - 1] : nullptr;
+        snprintf(key, sizeof key, "name%d", i);
+        lhde_ini_set(ini, "history", key, p ? p->text.c_str() : nullptr);
+        snprintf(key, sizeof key, "how%d", i);
+        snprintf(how, sizeof how, "%s%s%s", p && p->regex ? "regex" : "", p && p->regex && p->match_case ? ", " : "",
+                 p && p->match_case ? "case" : "");
+        lhde_ini_set(ini, "history", key, p && *how ? how : nullptr);
+    }
+    lhde_ini_save(ini, path.c_str());
+    lhde_ini_free(ini);
+}
+
+// the name box's query kept at the top of the drop-down (Enter, a result opened, the window closed)
+void remember_query()
+{
+    G::Past p;
+    p.regex = checked(g.regex);
+    p.match_case = checked(g.match_case);
+    p.text = p.regex ? text_of(g.name) : shell::trim(text_of(g.name));
+    if (p.text.empty() || (p.regex && !g.bad_regex.empty())) return;
+    if (!g.history.empty() && g.history[0].text == p.text && g.history[0].regex == p.regex && g.history[0].match_case == p.match_case)
+        return;
+    for (size_t i = 0; i < g.history.size(); i++)
+        if (g.history[i].text == p.text && g.history[i].regex == p.regex && g.history[i].match_case == p.match_case) {
+            g.history.erase(g.history.begin() + (long)i);
+            break;
+        }
+    g.history.insert(g.history.begin(), p);
+    if (g.history.size() > HISTORY_MAX) g.history.resize(HISTORY_MAX);
+    trace("remembered %s", p.text.c_str());
+    fill_history();
+    save_history();
+}
+
+// a past query chosen from the drop-down: its text and how it was matched
+void take_past(int i)
+{
+    if (i < 0 || i >= (int)g.history.size()) return;
+    const G::Past p = g.history[(size_t)i];
+    SendMessageW(g.regex, BM_SETCHECK, p.regex ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g.match_case, BM_SETCHECK, p.match_case ? BST_CHECKED : BST_UNCHECKED, 0);
+    SetWindowTextW(g.name, (LPCWSTR)Wide(p.text).c_str());
+    run_query();
+}
 
 // the list scrolled near its end: the next page
 void maybe_more()
@@ -505,6 +623,7 @@ void open_selection()
 {
     std::vector<Item> sel = browser::selection(g.b);
     if (sel.empty()) return;
+    remember_query();
     for (const Item& it : sel)
         if (const luxfind::Root* r = root_of(it.path))
             if (reach_of(*r) == luxfind::Reach::Checking) { g.open_waiting = r->name; update_status(); return; }
@@ -671,8 +790,13 @@ void layout()
     for (size_t i = 0; i < 4; i++) {
         MoveWindow(g.labels[i], x, y, w, 16, TRUE);
         y += 17;
-        MoveWindow(boxes[i], x, y, w, i < 1 ? 22 : 200, TRUE);
+        MoveWindow(boxes[i], x, y, w, 200, TRUE);
         y += 30;
+        if (i == 0) {   // how the name is matched
+            MoveWindow(g.regex, x, y - 4, w, 18, TRUE);
+            MoveWindow(g.match_case, x, y + 16, w, 18, TRUE);
+            y += 42;
+        }
     }
     MoveWindow(g.browse, x + w - 80, y - 4, 80, 23, TRUE);
     MoveWindow(g.tagsel, x, y - 4, 100, 23, TRUE);
@@ -729,8 +853,11 @@ void create_children(HWND wnd)
     g.pane = CreateWindowExW(WS_EX_CONTROLPARENT, L"luxfind_pane", nullptr, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 0, 0,
                              wnd, nullptr, nullptr, nullptr);
     label(g.pane, "All or part of the file &name:");
-    g.name = control(g.pane, L"EDIT", ES_AUTOHSCROLL, IDC_NAME, WS_EX_CLIENTEDGE);
-    shell::one_line_edit(g.name);
+    g.name = control(g.pane, L"COMBOBOX", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, IDC_NAME);
+    g.regex = control(g.pane, L"BUTTON", BS_AUTOCHECKBOX, IDC_REGEX);
+    SetWindowTextW(g.regex, L"Regular e&xpression");
+    g.match_case = control(g.pane, L"BUTTON", BS_AUTOCHECKBOX, IDC_CASE);
+    SetWindowTextW(g.match_case, L"Matc&h case");
     label(g.pane, "&Tags (all of them):");
     g.tags = control(g.pane, L"COMBOBOX", CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL, IDC_TAGS);
     label(g.pane, "T&ype:");
@@ -835,7 +962,15 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case thumbview::WM_THUMBS: thumbview::on_ready(); return 0;
     case WM_COMMAND: {
         int id = LOWORD(wp), code = HIWORD(wp);
-        if (id == IDC_NAME && code == EN_CHANGE) { query_soon(); return 0; }
+        if (id == IDC_NAME && code == CBN_EDITCHANGE) { query_soon(); return 0; }
+        if (id == IDC_NAME && code == CBN_SELCHANGE) { take_past((int)SendMessageW(g.name, CB_GETCURSEL, 0, 0)); return 0; }
+        if ((id == IDC_REGEX || id == IDC_CASE) && code == BN_CLICKED) { run_query(); return 0; }
+        if (id == ID_LF_REGEX || id == ID_LF_CASE) {   // Alt+X, Alt+H from anywhere
+            HWND b = id == ID_LF_REGEX ? g.regex : g.match_case;
+            SendMessageW(b, BM_SETCHECK, checked(b) ? BST_UNCHECKED : BST_CHECKED, 0);
+            run_query();
+            return 0;
+        }
         if (id == IDC_TAGS && code == CBN_SELCHANGE) {   // (the edit shows the chosen tag only after this)
             int sel = (int)SendMessageW(g.tags, CB_GETCURSEL, 0, 0);
             WCHAR buf[512] = {};
@@ -848,6 +983,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (id == IDOK) {   // Enter in a box of the pane: the query now, the Tags box's text applied
             g.applied_tags = shell::trim(text_of(g.tags));
             run_query();
+            remember_query();
             return 0;
         }
         if (id == IDC_TYPE && (code == CBN_EDITCHANGE || code == CBN_SELCHANGE)) {
@@ -864,7 +1000,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (id >= ID_LF_COMMIT_FIRST && id < ID_LF_COMMIT_FIRST + (int)g.roots.size()) { commit_root(g.roots[(size_t)(id - ID_LF_COMMIT_FIRST)].name); return 0; }
         if (id == ID_LF_VIEW_DETAILS || id == ID_LF_VIEW_THUMBS) { set_view(id == ID_LF_VIEW_THUMBS); return 0; }
         if (id == ID_LF_CLOSE) { DestroyWindow(h); return 0; }
-        if (id == ID_LF_FOCUSNAME) { SetFocus(g.name); SendMessageW(g.name, EM_SETSEL, 0, -1); return 0; }
+        if (id == ID_LF_FOCUSNAME) { SetFocus(g.name); SendMessageW(g.name, CB_SETEDITSEL, 0, MAKELPARAM(0, -1)); return 0; }
         if (id == ID_LF_FOCUSTAGS || id == ID_LF_FOCUSTYPE) {
             HWND c = id == ID_LF_FOCUSTAGS ? g.tags : g.type;
             SetFocus(c);
@@ -882,14 +1018,17 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (id == ID_LF_OPENFOLDER || id == ID_ADD_TAG || id == ID_PROPERTIES) { run_verb(id, browser::selection(g.b)); return 0; }
         break;
     }
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY:
+        remember_query();   // the last query, for the next start (the boxes are still there)
+        PostQuitMessage(0);
+        return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
 
 void usage(FILE* f)
 {
-    fprintf(f, "usage: luxfind [--root NAME] [--name PART] [--tag TAGS] [--type TYPE] [DIR]\n"
+    fprintf(f, "usage: luxfind [--root NAME] [--name PART | --regex RE [--case]] [--tag TAGS] [--type TYPE] [DIR]\n"
                "  the query window over the catalogues (docs/CATALOGUE.md); DIR: Look in that folder (under a root)\n");
 }
 
@@ -898,9 +1037,12 @@ void usage(FILE* f)
 int main(int argc, char** argv)
 {
     std::string root, name, tag, type, dir;
+    bool regex = false, match_case = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--help" || a == "-h") { usage(stdout); return 0; }
+        if (a == "--regex" && i + 1 < argc) { name = argv[++i]; regex = true; continue; }
+        if (a == "--case") { match_case = true; continue; }
         if ((a == "--root" || a == "--name" || a == "--tag" || a == "--type") && i + 1 < argc) {
             (a == "--root" ? root : a == "--name" ? name : a == "--tag" ? tag : type) = argv[++i];
             continue;
@@ -933,7 +1075,11 @@ int main(int argc, char** argv)
     if (!root.empty()) for (size_t i = 0; i < g.looks.size(); i++) if (g.looks[i].root == root && g.looks[i].in.empty()) fill_lookin((int)i);
     if (!dir.empty() && !look_in_folder(dir)) fprintf(stderr, "luxfind: no catalogue holds %s; looking in every root\n", dir.c_str());
     for (const std::string& t : luxfind::catalogue_tags(g.roots, 200)) SendMessageW(g.tags, CB_ADDSTRING, 0, (LPARAM)Wide(t).c_str());
+    load_history();
+    fill_history();
     SetWindowTextW(g.name, (LPCWSTR)Wide(name).c_str());
+    if (regex) SendMessageW(g.regex, BM_SETCHECK, BST_CHECKED, 0);
+    if (match_case) SendMessageW(g.match_case, BM_SETCHECK, BST_CHECKED, 0);
     SetWindowTextW(g.tags, (LPCWSTR)Wide(tag).c_str());
     g.applied_tags = tag;
     if (!type.empty()) SetWindowTextW(g.type, (LPCWSTR)Wide(type).c_str());
@@ -952,7 +1098,8 @@ int main(int argc, char** argv)
     ACCEL acc[] = { { FVIRTKEY | FCONTROL, 'F', ID_LF_FOCUSNAME }, { FVIRTKEY | FCONTROL, 'W', ID_LF_CLOSE },
                     { FVIRTKEY | FALT, 'N', ID_LF_FOCUSNAME }, { FVIRTKEY | FALT, 'T', ID_LF_FOCUSTAGS },
                     { FVIRTKEY | FALT, 'Y', ID_LF_FOCUSTYPE }, { FVIRTKEY | FALT, 'L', ID_LF_FOCUSLOOKIN },
-                    { FVIRTKEY | FALT, 'A', IDC_TAGSEL }, { FVIRTKEY | FALT, 'C', IDC_COMMIT }, { FVIRTKEY | FALT, 'R', IDC_BROWSE } };
+                    { FVIRTKEY | FALT, 'A', IDC_TAGSEL }, { FVIRTKEY | FALT, 'C', IDC_COMMIT }, { FVIRTKEY | FALT, 'R', IDC_BROWSE },
+                    { FVIRTKEY | FALT, 'X', ID_LF_REGEX }, { FVIRTKEY | FALT, 'H', ID_LF_CASE } };
     HACCEL ha = CreateAcceleratorTableW(acc, (int)(sizeof acc / sizeof acc[0]));
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {

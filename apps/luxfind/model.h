@@ -26,7 +26,9 @@ std::vector<Root> roots();                // every catalogue's root, by name
 const Root* root_for(const std::vector<Root>& rs, const std::string& path, std::string* rel);
 
 struct Query {
-    std::string name;                     // a part of the name
+    std::string name;                     // a part of the name, or a regular expression over it (regex)
+    bool regex = false;                   // name is a POSIX extended regular expression (lhcat_query.name_re)
+    bool match_case = false;              // the expression matches case (lhcat_query.re_case)
     std::string type;                     // "" everything, "folders", a type or group, or a comma list of them
     std::string tags;                     // tags separated by commas: each must hold
     std::string root;                     // "" every root
@@ -50,6 +52,7 @@ struct Status {
     bool listing = false;                 // the lister is at work (not waiting for more(), not done)
     bool done = false;                    // the lister gave every row
     std::string note;                     // "Indexing the names of vishnu..." while it does
+    bool scan = false;                    // a regular expression without a literal run: every name is matched
     std::string error;
 };
 
@@ -99,5 +102,10 @@ bool defer_tags(const std::string& root, const std::string& rel, const std::vect
 int64_t pending_count(const std::string& root);   // attributes with a pending write or a conflict, -1 on an error
 std::vector<std::string> catalogue_tags(const std::vector<Root>& rs, int max);   // the catalogues' tags, the most used first
 void close_handles();
+
+// A regular expression as the catalogue compiles it: true, or false with regerror's text in *err
+bool regex_ok(const std::string& re, bool match_case, std::string* err);
+// whether it has a literal run the name index can look up (lhcat_re_literal: three characters or more)
+bool regex_indexed(const std::string& re);
 
 } // namespace luxfind

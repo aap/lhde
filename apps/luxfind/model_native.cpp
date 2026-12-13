@@ -174,7 +174,7 @@ struct Search::Impl {
             for (const std::string& name : root_names(qq)) {
                 lhcat* c = handle(list_handles, name);
                 if (!c) { error = "The catalogue " + name + " cannot be opened."; continue; }
-                if (!qq.name.empty() && !indexed[name]) {   // the names catalogued since the last import or index
+                if (!qq.name.empty() && !indexed[name] && !(qq.regex && !regex_indexed(qq.name))) {   // the names catalogued since the last import or index
                     int64_t left = 0;
                     lhcat_names_update(c, 1, &left);
                     if (left > 0) {
@@ -188,7 +188,8 @@ struct Search::Impl {
                 lhcat_query lq = {};
                 std::string type_keep;
                 type_of(qq.type, lq, type_keep);
-                lq.name = qq.name.empty() ? nullptr : qq.name.c_str();
+                (qq.regex ? lq.name_re : lq.name) = qq.name.empty() ? nullptr : qq.name.c_str();
+                lq.re_case = qq.match_case;
                 lq.tag = qq.tags.empty() ? nullptr : qq.tags.c_str();
                 lq.in = qq.in.empty() ? nullptr : qq.in.c_str();
                 lq.stop = &stop_list;
@@ -234,7 +235,8 @@ struct Search::Impl {
                 lhcat_query lq = {};
                 std::string type_keep;
                 type_of(qq.type, lq, type_keep);
-                lq.name = qq.name.empty() ? nullptr : qq.name.c_str();
+                (qq.regex ? lq.name_re : lq.name) = qq.name.empty() ? nullptr : qq.name.c_str();
+                lq.re_case = qq.match_case;
                 lq.tag = qq.tags.empty() ? nullptr : qq.tags.c_str();
                 lq.in = qq.in.empty() ? nullptr : qq.in.c_str();
                 lq.stop = &stop_count;
@@ -288,6 +290,7 @@ void Search::start(const Query& q)
         impl_->st = Status();
         impl_->st.gen = impl_->gen;
         impl_->st.listing = true;
+        impl_->st.scan = q.regex && !q.name.empty() && !regex_indexed(q.name);
     }
     impl_->cv.notify_all();
 }
@@ -535,6 +538,22 @@ std::vector<std::string> catalogue_tags(const std::vector<Root>& rs, int max)
     std::vector<std::string> out;
     for (auto& p : v) { if ((int)out.size() >= max) break; out.push_back(p.second); }
     return out;
+}
+
+// ---- regular expressions ---------------------------------------------------------------------------------------------------
+
+bool regex_ok(const std::string& re, bool match_case, std::string* err)
+{
+    char e[256] = "";
+    if (lhcat_re_check(re.c_str(), match_case, e, sizeof e) == 0) return true;
+    if (err) *err = e;
+    return false;
+}
+
+bool regex_indexed(const std::string& re)
+{
+    char lit[256];
+    return lhcat_re_literal(re.c_str(), 0, lit, sizeof lit) >= 3;
 }
 
 } // namespace luxfind
