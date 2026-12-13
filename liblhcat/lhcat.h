@@ -10,7 +10,8 @@
  *
  * Paths given to and returned by these calls are relative to the root ("a/b.jpg"; "" the root itself), bytes as the file
  * system has them (not checked for UTF-8). Calls return 0 on success and -1 on an error with the reason in lhcat_error().
- * A handle is used by one thread at a time. Plain C; C++ includes it as it is. */
+ * A handle is used by one thread at a time; the calls without one (lhcat_roots, lhcat_root_for, lhcat_type_for_name, ...)
+ * may be made from any thread at once. Plain C; C++ includes it as it is. */
 #ifndef LHCAT_H
 #define LHCAT_H
 

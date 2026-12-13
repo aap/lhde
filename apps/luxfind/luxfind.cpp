@@ -967,6 +967,8 @@ int main(int argc, char** argv)
     }
     delete g.search;   // its threads end at their next row
     g.search = nullptr;
+    delete g.reach;    // a check still out (a hung stat) notifies no one
+    g.reach = nullptr;
     shell::details::set_route(nullptr);
     luxfind::close_handles();
     trace("exit");

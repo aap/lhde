@@ -5,7 +5,8 @@
 # count lhde-cat find --name gives); a tag chosen narrows it to the tagged ones. Then the edits through the catalogue
 # while the root's directory cannot be reached (moved away): the window says so, Tag Selected records the tag as an
 # operation that waits (lhde-cat diff shows it, the file is untouched, the Pending column), the directory comes back,
-# Commit writes it (the file carries the tag, diff is empty, the journal has it applied). A HOME and XDG directories of
+# Commit writes it (the file carries the tag, diff is empty, the journal has it applied). Ten starts over seven
+# catalogues without their name index, a name typed at once (the workers' race at start-up). A HOME and XDG directories of
 # its own. Needs Xvfb, xdotool, getfattr and setfattr; prints "skip: ..." and passes without them. LUXFIND_SHOT=FILE
 # keeps a screenshot of the window (ImageMagick's import). Usage: tests/headless/luxfind.sh [:DISPLAY]
 D=${1:-:79}
@@ -66,7 +67,7 @@ run() {
 quit() {
     xdotool windowactivate --sync "$W" 2>/dev/null; xdotool key ctrl+w 2>/dev/null
     wait_for 10 sh -c "! kill -0 $P 2>/dev/null" || { bad "luxfind did not exit"; kill $P; }
-    wait $P 2>/dev/null
+    wait $P 2>/dev/null; QRC=$?
 }
 n_fmt() { _n=$1; _s=; while [ ${#_n} -gt 3 ]; do _s=",${_n#${_n%???}}$_s"; _n=${_n%???}; done; echo "$_n$_s"; }
 
@@ -115,6 +116,34 @@ j=$($C journal t --path album-04/note-0402.txt 2>&1)
 case "$j" in *tag_add*offline-tag*applied*|*applied*tag_add*offline-tag*) ok "the journal: tag_add applied" ;; *) bad "journal: [$j]" ;; esac
 wait_for 10 traced '^pending t 0' && ok "nothing pending after" || bad "pending after: $(grep ^pending $T/out.log | tail -1)"
 quit
+
+# ---- start-up: ten starts over seven catalogues whose name index is empty, a name typed at once --------------------------------
+# The two workers' first queries read the roots' list (lhcat_roots) at the same time as each other and the window; the
+# catalogues' -wal files coming and going make each reload it. A start that dies (a signal, a core) fails.
+for k in 1 2 3 4 5 6; do
+    mkdir -p "$T/many/r$k"
+    for i in 1 2 3; do : > "$T/many/r$k/photo-$k$i.jpg"; done
+    $C add-root m$k "$T/many/r$k" > /dev/null && $C index m$k --quiet > /dev/null || bad "root m$k"
+done
+noindex=no
+if command -v sqlite3 >/dev/null 2>&1; then   # the name index emptied, as a catalogue from before it has it
+    for db in $T/home/.local/state/lhde/catalogue/*.db; do
+        sqlite3 "$db" "INSERT INTO names(names) VALUES('delete-all'); UPDATE names_upto SET upto = 0;" && noindex=yes
+    done
+fi
+want=$($C find t --name photo --quiet | wc -l | tr -d ' ')
+want=$((want + 18))
+died=0
+ulimit -c 0 2>/dev/null   # (a start that dies leaves no core behind)
+for i in $(seq 10); do
+    if run; then
+        xdotool type --delay 5 "photo"
+        wait_for 20 status_has "^$want items" || bad "start $i: [$(last status)], want $want items"
+    fi
+    if kill -0 $P 2>/dev/null; then quit; rc=$QRC; else wait $P; rc=$?; fi
+    [ $rc -gt 128 ] && [ $rc != 143 ] && { died=$((died + 1)); bad "start $i: luxfind died (status $rc): $(tail -2 $T/err.log)"; }
+done
+check "ten starts, a name typed at once (name index emptied: $noindex)" 0 $died
 
 kill $PW 2>/dev/null; wait $PW 2>/dev/null
 stop_xvfb

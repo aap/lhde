@@ -10,7 +10,7 @@ SQLITE_LIBS   := $(shell pkg-config --libs sqlite3)
 LHCAT_SRCS    = $(addprefix liblhcat/,cat.c attrs.c fill.c find.c exif.c scope.c)
 LHCAT_OBJS    = $(patsubst %.c,$(O)/%.o,$(LHCAT_SRCS))
 LHCATA        = build/lib/liblhcat.a
-LHCAT_CFLAGS  = -std=gnu11 -O2 -g -fPIC -Wall -Wextra -Wno-format-truncation -MMD -MP -Iliblhcat -Iliblhde -idirafter . $(SQLITE_CFLAGS)
+LHCAT_CFLAGS  = -std=gnu11 -O2 -g -fPIC -pthread -Wall -Wextra -Wno-format-truncation -MMD -MP -Iliblhcat -Iliblhde -idirafter . $(SQLITE_CFLAGS)
 $(O)/liblhcat/%.o: liblhcat/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LHCAT_CFLAGS) -c $< -o $@
@@ -19,10 +19,10 @@ $(LHCATA): $(LHCAT_OBJS)
 	rm -f $@; ar rcs $@ $^
 build/bin/lhde-cat: $(O)/liblhcat/lhde-cat.o $(LHCATA) $(LHDEA) $(UTSO)
 	@mkdir -p $(dir $@)
-	$(CC) -o $@ $(O)/liblhcat/lhde-cat.o $(LHCATA) $(LHDEA) -Lbuild/lib -lwuxtheme $(LHDE_PNG) $(SQLITE_LIBS) '-Wl,-rpath,$$ORIGIN/../lib'
+	$(CC) -o $@ $(O)/liblhcat/lhde-cat.o $(LHCATA) $(LHDEA) -Lbuild/lib -lwuxtheme $(LHDE_PNG) $(SQLITE_LIBS) -pthread '-Wl,-rpath,$$ORIGIN/../lib'
 build/liblhcat/tests/cat: $(O)/liblhcat/tests/cat.o $(LHCATA) $(LHDEA) $(UTSO)
 	@mkdir -p $(dir $@)
-	$(CC) -o $@ $< $(LHCATA) $(LHDEA) -Lbuild/lib -lwuxtheme $(LHDE_PNG) $(SQLITE_LIBS) '-Wl,-rpath,$$ORIGIN/../../lib'
+	$(CC) -o $@ $< $(LHCATA) $(LHDEA) -Lbuild/lib -lwuxtheme $(LHDE_PNG) $(SQLITE_LIBS) -pthread '-Wl,-rpath,$$ORIGIN/../../lib'
 liblhcat: $(LHCATA) build/bin/lhde-cat build/liblhcat/tests/cat
 check-liblhcat: build/liblhcat/tests/cat build/bin/lhde-cat build/bin/flxp-thumb
 	@tests/catalogue.sh > build/liblhcat/tests/cat.log 2>&1 && echo "ok    liblhcat catalogue ($$(tail -n 1 build/liblhcat/tests/cat.log))" \

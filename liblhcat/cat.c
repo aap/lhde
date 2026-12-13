@@ -4,6 +4,7 @@
 #include "liblhde/compat.h"
 #include "lhde/settings.h"
 #include <ctype.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <dirent.h>
 #include <errno.h>
@@ -375,7 +376,17 @@ void lhcat_close(lhcat *c)
     free(c);
 }
 
+/* The roots' list (load_roots) is the process's, shared by its threads (luxfind asks from two workers and its window
+   at once): g_roots_lock guards it and the serial that says a root changed. */
+static pthread_mutex_t g_roots_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_roots_serial;
+
+static void roots_changed(void)
+{
+    pthread_mutex_lock(&g_roots_lock);
+    g_roots_serial++;
+    pthread_mutex_unlock(&g_roots_lock);
+}
 
 /* the path (resolved) is the user's home directory ($HOME or the password entry's) */
 static int is_home(const char *real)
@@ -405,7 +416,7 @@ int lhcat_set_machine(lhcat *c, const char *machine)
     sqlite3_finalize(st);
     if (!ok) return lhcat__dbfail(c, "machine");
     snprintf(c->machine, sizeof c->machine, "%s", machine ? machine : "");
-    g_roots_serial++;
+    roots_changed();
     return 0;
 }
 
@@ -529,7 +540,7 @@ int lhcat_add_root(const char *name, const char *path, const char *authority, in
         if (rc) snprintf(err, errn, "%s", c->err);
     }
     lhcat_close(c);
-    g_roots_serial++;
+    roots_changed();
     return rc;
 }
 
@@ -588,7 +599,7 @@ int lhcat_rename_root(const char *old, const char *new_name, char *err, size_t e
         snprintf(err, errn, "%s: %s", newthumbs, strerror(errno));
         return -1;
     }
-    g_roots_serial++;
+    roots_changed();
     return 0;
 }
 
@@ -599,7 +610,8 @@ static struct timespec g_dir_mtime;
 
 static int by_name(const void *a, const void *b) { return strcmp(((const struct root *)a)->name, ((const struct root *)b)->name); }
 
-/* every *.db in the directory with its root's path (read-only: a catalogue being written is read as it was) */
+/* every *.db in the directory with its root's path (read-only: a catalogue being written is read as it was); again when
+   the directory changed (a catalogue opened or closed: its -wal and -shm come and go). With g_roots_lock held. */
 static void load_roots(void)
 {
     char dir[PATH_MAX];
@@ -658,14 +670,24 @@ static void load_roots(void)
 
 int lhcat_roots(lhcat_root_fn fn, void *ctx)
 {
+    /* a copy taken under the lock, given after it (fn may ask liblhcat again; another thread may reload the list) */
+    pthread_mutex_lock(&g_roots_lock);
     load_roots();
-    for (int i = 0; i < g_nroots; i++) if (fn) fn(ctx, g_roots[i].name, g_roots[i].path, g_roots[i].machine);
-    return g_nroots;
+    int n = g_nroots;
+    struct root *copy = n > 0 ? malloc((size_t)n * sizeof *copy) : NULL;
+    if (n > 0 && !copy) n = 0;
+    for (int i = 0; i < n; i++) { copy[i] = g_roots[i]; copy[i].path = strdup(g_roots[i].path); }
+    pthread_mutex_unlock(&g_roots_lock);
+    for (int i = 0; i < n; i++) if (fn && copy[i].path) fn(ctx, copy[i].name, copy[i].path, copy[i].machine);
+    for (int i = 0; i < n; i++) free(copy[i].path);
+    free(copy);
+    return n;
 }
 
 int lhcat_root_for(const char *path, char *name, size_t n, const char **rel)
 {
     if (!path || path[0] != '/') return -1;
+    pthread_mutex_lock(&g_roots_lock);
     load_roots();
     int best = -1;
     size_t bestlen = 0;
@@ -675,14 +697,16 @@ int lhcat_root_for(const char *path, char *name, size_t n, const char **rel)
         int under = !strcmp(r, "/") ? 1 : !strncmp(path, r, len) && (path[len] == 0 || path[len] == '/');
         if (under && (best < 0 || len > bestlen)) { best = i; bestlen = len; }
     }
-    if (best < 0) return -1;
-    if (name) snprintf(name, n, "%s", g_roots[best].name);
-    if (rel) {
-        const char *p = !strcmp(g_roots[best].path, "/") ? path + 1 : path + bestlen;
-        while (*p == '/') p++;
-        *rel = p;
+    if (best >= 0) {
+        if (name) snprintf(name, n, "%s", g_roots[best].name);
+        if (rel) {
+            const char *p = !strcmp(g_roots[best].path, "/") ? path + 1 : path + bestlen;
+            while (*p == '/') p++;
+            *rel = p;
+        }
     }
-    return 0;
+    pthread_mutex_unlock(&g_roots_lock);
+    return best >= 0 ? 0 : -1;
 }
 
 /* ---- rows by path ---------------------------------------------------------------------------------------------------- */

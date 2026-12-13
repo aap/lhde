@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -83,7 +84,7 @@ static struct glob *g_globs;
 static size_t g_nglobs, g_globcap;
 static char **g_types;
 static size_t g_ntypes;
-static int g_globs_loaded;
+static pthread_once_t g_globs_once = PTHREAD_ONCE_INIT;
 
 static const char *intern_type(const char *t)
 {
@@ -143,10 +144,9 @@ static void read_globs(const char *dir, struct strmap *seen)
     fclose(f);
 }
 
-static void load_globs(void)
+/* (once per process, whichever thread asks first: the others wait for it) */
+static void load_globs_once(void)
 {
-    if (g_globs_loaded) return;
-    g_globs_loaded = 1;
     struct strmap seen = { 0 };
     char home[PATH_MAX];
     const char *dh = getenv("XDG_DATA_HOME");
@@ -166,6 +166,8 @@ static void load_globs(void)
     map_free(&seen);
     if (g_nglobs) qsort(g_globs, g_nglobs, sizeof *g_globs, glob_cmp);
 }
+
+static void load_globs(void) { pthread_once(&g_globs_once, load_globs_once); }
 
 const char *lhcat_type_for_name(const char *name)
 {

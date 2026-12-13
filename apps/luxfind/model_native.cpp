@@ -101,11 +101,17 @@ struct Search::Impl {
         return hs[name] = c;
     }
 
+    static void name_cb(void* ctx, const char* name, const char*, const char*)
+    {
+        static_cast<std::vector<std::string>*>(ctx)->push_back(name);
+    }
+
+    // the roots asked: every catalogue's by name (lhcat_roots, which both workers may call at once)
     std::vector<std::string> root_names(const Query& qq)
     {
         if (!qq.root.empty()) return { qq.root };
         std::vector<std::string> out;
-        for (const Root& r : roots()) out.push_back(r.name);
+        lhcat_roots(name_cb, &out);
         return out;
     }
 
@@ -343,7 +349,11 @@ Reach::Reach(void (*notify)(void*), void* ctx, int timeout_ms, int keep_ms) : im
     impl_->keep_ms = keep_ms;
 }
 
-Reach::~Reach() { impl_->notify = nullptr; /* a hung check keeps its own copy of what it needs */ }
+Reach::~Reach()
+{
+    std::lock_guard<std::mutex> l(impl_->m);
+    impl_->notify = nullptr;   // (impl_ stays: a hung check thread still uses it)
+}
 
 Reach::State Reach::state(const std::string& root, const std::string& path, bool force, std::string* why)
 {
