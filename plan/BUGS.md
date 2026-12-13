@@ -173,6 +173,8 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   GET_BST on /dev/acpi, group operator, would give them).
 - 2026-11-14 FreeBSD 15's inotify may give no IN_ATTRIB for a watched folder's entries, so changed attribute columns wait for F5;
   a per-file watch or a ctime poll of the shown rows (check).
+- 2026-12-13 tools/lhde-measure's FreeBSD side (ps -o time,rss,nvcsw,nivcsw; procstat -e -a for DISPLAY) is written, not run: run
+  `tests/headless/measure.sh` on soma.
 
 ## Tests
 - 2026-11-14 The headless tests' luxshell runs `pactl subscribe`, which autospawns pulseaudio where it is installed but not running:

@@ -1,7 +1,8 @@
 # The aurora in flxp's task band
 
-Status: measured and designed (2026-12-13), nothing built. The player as a component (step 1) is the next piece; the
-compositor's cost on real hardware (step 0) is unmeasured and decides the default. See plan/STATUS.md.
+Status: measured and designed (2026-12-13); the measuring tool (tools/lhde-measure) and the demo's sprite player
+(`aurorademo --sprites`) are in, nothing of the band is built. Step 0, the compositor's cost on real hardware, waits for a run
+on aap's session (the command is below) and decides the default. See plan/STATUS.md.
 
 The last piece of the PDC 2003 4050 demo: the moving aurora behind the content of 4051's task band (flxp/explorer/taskpane.cpp).
 What is there now: `taskpane_background = aurora` paints one still frame of the demo's own pre-rendered loops (resources/demo,
@@ -70,7 +71,7 @@ What the table says:
 - Rate is linear: 15 fps halves everything, the drawing, the wakeups and the compositor.
 - Size matters through the area: the band is cheap (126 rows), the whole-window aurora is not (17 ms a frame).
 
-### The aurora as sprites (a measuring prototype, not committed)
+### The aurora as sprites (`aurorademo --sprites`)
 
 Every animation in the pane scene is an X translation applied last to a layer, or an opacity; so the scene is 13 runs of
 consecutive layers that move together (3 static runs at the bottom go into the base, two "Lights" groups of 7 and 8 layers
@@ -89,6 +90,9 @@ Against the vector render: at an offset of zero the largest channel difference i
 pixels), on the thin curtains' anti-aliased edges, invisible in motion. The cache was measured with every sprite as wide as the
 scene; cropped to their content (the curtains are 7-56 scene px wide) it is about five band-sized surfaces, ~2 MB at 780x126.
 The sprites are rebuilt only on a resize or a folder-colour change (the vector cost once, 4-11 ms).
+`aurorademo --sprites -b 400 --size WxH` is this player with bilinear offsets (examples/aurorademo.c): 0.98, 1.63, 2.65, 3.35
+and 4.64 ms a frame at the five sizes above, a build of 5.6-24 ms, 12 runs, the same cache; against the vector frame the
+largest difference is 4 levels at scene time 0 and 24-30 moving (RMSE 0.3 %).
 
 ### The desktop as a whole
 
@@ -221,14 +225,68 @@ recomposite per frame under the glass themes (15 a second). That is step 0.
 
 ## Steps
 0. Measure the compositor on real hardware: on aap's session (glx, the GPU) run aurorademo at 780x126 and 15/30 fps beside a
-   glass-themed desktop and read picom's CPU and the GPU's busy time (intel_gpu_top), also with the power tile pulsing; decide
-   whether `auto` animates under glass by default. If the full-screen repaints are what costs, the fix is in picom's config
-   (damage-based repaints with the missed-repaint workaround luxshell already has for menus), not in the aurora.
+   glass-themed desktop and read picom's CPU and the GPU's busy time, also with the power tile pulsing; decide whether `auto`
+   animates under glass by default. If the full-screen repaints are what costs, the fix is in picom's config (damage-based
+   repaints with the missed-repaint workaround luxshell already has for menus), not in the aurora. The tool and the run are
+   below ("Step 0 on aap's session").
 1. wux: minimized / mapped state to programs (IsIconic, a message on change).
 2. tools/lhdeaurora.py `table` output and lhde-import's recipe writing it; the loader.
 3. flxp/aurora: build and frame; aurorademo on it; a headless test comparing a sprite frame with the vector frame (max error
    bound) and timing a frame (fails above 3 ms at 780x126).
 4. taskpane.cpp: the overlay split, the timer, the stop conditions, the setting; docs/USAGE.md's task band keys.
+
+## Step 0 on aap's session
+
+`tools/lhde-measure` (docs/USAGE.md "Measuring the desktop") samples the session's processes on a display and prints CPU,
+memory, wakeups and GPU engine time per process, the repaints a second that picom presents (an XDamage listener on its overlay
+window) with picom's and the X server's CPU per repaint, and the battery's watts; `--workload aurora WxH` runs aurorademo over
+the desktop meanwhile. What it can read here (the i7-1185G7, Iris Xe, i915): the per-process GPU column works for your own
+processes (`/proc/PID/fdinfo`'s `drm-engine-render`, checked on Firefox's DRM client), so picom's GPU time is readable, and the X
+server's when Xorg runs as aap (startx without a setuid Xorg; the root Xorg of :0 reads `?`); `intel_gpu_top -J` is refused (no CAP_PERFMON,
+`perf_event_paranoid` = 2), so the whole GPU's busy time is not; RAPL is root-only; the battery's rate reads 0 on AC.
+
+The lab with the tool (20 s each, 1280x800 Xvfb, CPU % of one core; aurora = `--workload aurora 780x126`, one thread):
+
+| case | aurora | picom | X server | repaints/s | per repaint |
+| --- | --- | --- | --- | --- | --- |
+| luxwm + picom xrender, idle | - | 0 | 0 | 0 | |
+| the same, aurora 30 fps (vectors) | 11.6 % | 0.8 % | 19.8 % | 30.0 | X 6.6 ms |
+| aurora 15 fps (vectors) | 6.1 % | 0.3 % | 10.0 % | 15.0 | X 6.7 ms |
+| aurora 15 fps, sprites | 1.8 % | 0.4 % | 10.4 % | 15.0 | X 7.0 ms |
+| aurora 30 fps, sprites | 3.5 % | 0.8 % | 19.8 % | 30.0 | X 6.6 ms |
+| luxwm + picom glx (llvmpipe), aurora 30 fps | 11.8 % | 52.1 % | 1.4 % | 30.0 | picom 17.4 ms |
+| aurora 15 fps (vectors) | 5.8 % | 26.1 % | 0.8 % | 15.0 | picom 17.4 ms |
+| aurora 15 fps, sprites | 1.8 % | 25.8 % | 0.7 % | 15.0 | picom 17.2 ms |
+| aerovision desktop (luxshell, flxp-desktop, an Explorer), glx, idle | - | 7.2 % | 0 | 1.1 (the clock) | picom 66 ms |
+| the same, aurora 15 fps | 5.9 % | 106 % | 0.9 % | 16.1 | picom 66 ms |
+| the same, aurora 15 fps, sprites | 1.8 % | 106 % | 0.9 % | 16.2 | picom 66 ms |
+| the same desktop, xrender, idle / aurora 15 fps | - / 6.3 % | 0 / 0.6 % | 7.0 / 75.3 % | | |
+
+They agree with the tables above within noise (11.5 / 0.8 / 19.5 and 14.2 / 52.6 / 1.6 measured by hand). Every aurora frame
+is one full-screen repaint (the damage count is the demo's rate), and its cost is the compositor's: the sprites take the
+demo's own share from 5.9 to 1.8 % and leave picom's untouched. The GPU column is `-` in the lab (llvmpipe has no DRM client).
+
+**The run.** In a terminal of the lhde session started with `lhde-session start` on tty2 (on AC, the battery full or not
+charging so the power tile does not pulse; then once more charging, for the pulse), from the source tree after `make -j4`:
+
+```
+lhde-session theme aerovision
+build/bin/flxp ~ &                  # one Explorer at its default 780x520, left alone; nothing else moving
+tools/lhde-measure --seconds 120 --json /tmp/m-idle.json
+tools/lhde-measure --seconds 120 --workload aurora 780x126 --fps 15 --sprites --json /tmp/m-a15s.json
+tools/lhde-measure --seconds 120 --workload aurora 780x126 --fps 30 --json /tmp/m-a30.json
+```
+
+and the second and third again unplugged, for the watts (`battery: discharging at ... W`; compare with an idle run unplugged).
+
+**What decides `auto` under glass** (proposed; `auto` already stops on battery, so the watts decide only whether `1` needs a
+warning in the settings): at 780x126, 15 fps, sprites, against the idle run of the same minute,
+- picom's GPU % rises by at most 15 points (the render engine's time; 15 full-screen recomposites a second),
+- picom's CPU by at most 3 % of one core and the X server's by at most 2 %,
+- the session total (the aurora included) by at most 5 % of one core,
+- unplugged, the discharge rate by at most 1 W (`1` without a warning; above it the setting says what it costs).
+If picom's numbers fail and the aurora's pass, the next thing is picom's config (a copy of picom-glass.conf with
+`use-damage = true`, run the same way), not the aurora; if both pass, `auto` animates under glass and slate alike.
 
 ## Is it reasonable now
 Yes, with the sprite player and the stop rules: 1-2 % of one core and ~20 wakeups a second while the active window's band is
