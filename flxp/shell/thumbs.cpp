@@ -73,6 +73,14 @@ bool on_network(const std::string& path)
 
 void assume_network(const std::string& path) { if (!path.empty()) net_remember(path, true); }
 
+bool known_network(const std::string& path)
+{
+    bool remote;
+    if (net_lookup(path, &remote)) return remote;
+    std::string parent = dir_of(path);
+    return !parent.empty() && parent != path && net_lookup(parent, &remote) && remote;
+}
+
 bool picture_size(const std::string& path, int* w, int* h)
 {
     FILE* f = fopen(path.c_str(), "rb");

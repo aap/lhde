@@ -1166,6 +1166,7 @@ void listed(Browser& b)
 static std::shared_ptr<shell::Folder> resolve_now(Browser& b, const std::string& path)
 {
     if (!path.empty() && path[0] == '/') {
+        if (shell::thumbs::known_network(path)) return shell::folder_for(path, true);   // (an entry of a network folder)
         shell::Probe p = shell::probe_folder(path);
         if (p.answer == shell::Probe::NotFolder) return nullptr;
         if (p.on_network) return shell::folder_for(path, true);
