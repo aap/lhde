@@ -38,7 +38,9 @@
 #include "thumbview.h"
 #include "viewbutton.h"
 #include "places.h"
+#include "placesbar.h"
 #include "taskpane.h"
+#include "filedlg/filedlg.h"
 #include "uiicons.h"
 #include "verbs.h"
 #include "w32/w32.h"
@@ -75,6 +77,10 @@ struct Explorer : browser::Browser {
     bool show_status = true;
     bool folders_once = false;        // the Explore verb opens the tree for this window only
     bool show_taskpane = false;       // taskpane= / --taskpane / View > Task Band (Longhorn only)
+    // places_bar= / View > Explorer Bar > Places (the XP frame only): XP's places bar, an Explorer bar as Folders is
+    // (one at a time); unset, it shows in a window started on no folder, My Computer or the Desktop (the portal)
+    bool show_placesbar = false;
+    HWND placesbar = nullptr;
     HWND taskband = nullptr;
     int tree_width = 220;   // XP's default Folders bar width
     bool syncing_tree = false;
@@ -91,6 +97,7 @@ struct Explorer : browser::Browser {
 
     int icon(const std::string& key) override;
     HIMAGELIST icons_at(int px) override;
+    std::shared_ptr<shell::Folder> resolve(const std::string& path) override;
     bool ghosted(const Item& it) override;
     void filled() override;
     void shown() override;
@@ -733,6 +740,11 @@ static void update_status()
 
 static void fill_list() { browser::fill_list(g); }
 int Explorer::icon(const std::string& key) { return icon_for(key); }
+std::shared_ptr<shell::Folder> Explorer::resolve(const std::string& path)   // the places bar's My Recent Documents
+{
+    if (auto f = filedlg::virtual_folder(path)) return f;
+    return shell::folder_for(path);
+}
 HIMAGELIST Explorer::icons_at(int px) { return uiicons::at_size(px); }
 bool Explorer::ghosted(const Item& it) { return verbs::is_cut(it.path); }
 void Explorer::filled() { update_status(); }
@@ -948,6 +960,7 @@ void Explorer::shown()
     SendMessageW(toolbar, TB_ENABLEBUTTON, ID_UP, MAKELONG(folder->parent() != nullptr, 0));
     if (header) { header::set_history(!back.empty(), !forward.empty()); header::set_folder(folder); }
     places::folder_changed();
+    if (placesbar) placesbar::folder_changed(placesbar);
     browser::set_window_icon(frame, folder->icon());
     if (taskband) taskpane::set_folder(folder);
     schedule_details();
@@ -1026,7 +1039,7 @@ static void layout()
     // 4074's view button: a strip at the bottom of the left pane (the tree's or the places pane's); with the band under the
     // list it stays clear of the 14 rows the band's preview hangs over, and the pane runs on under it to the band
     HWND vb = g_viewstrip;
-    bool left = g.show_folders || places::window();
+    bool left = g.show_folders || places::window() || g.placesbar;
     int hang = band_bottom ? 14 : 0;
     int pane_bottom = vb && left ? bottom - hang - viewbutton::STRIP_H : bottom;
     int pane_end = band_bottom ? bottom : pane_bottom;   // where the tree or the places pane ends
@@ -1041,8 +1054,14 @@ static void layout()
     } else {
         ShowWindow(g.bandsite, SW_HIDE);
     }
+    if (g.placesbar) {   // XP's places bar: the Explorer bar, its own width (placesbar::width)
+        int w = placesbar::width(g.placesbar, pane_end - top);
+        SetWindowPos(g.placesbar, nullptr, 0, top, w, pane_end - top, SWP_NOZORDER);
+        x = w + 4;
+    }
     if (HWND pl = places::window()) {   // the places pane takes the tree's slot when it is off (XP: the task pane)
-        if (!g.show_folders) {
+        if (g.placesbar) ShowWindow(pl, SW_HIDE);
+        else if (!g.show_folders) {
             SetWindowPos(pl, nullptr, 0, top, g.tree_width, pane_end - top, SWP_NOZORDER);
             ShowWindow(pl, SW_SHOW);
             x = g.tree_width + 4;
@@ -1081,6 +1100,7 @@ static HMENU build_menu()
     AppendMenuW(view, MF_STRING | MF_GRAYED, ID_VIEW_TASKPANE, L"Task Ba&nd");
     AppendMenuW(view, MF_STRING | MF_GRAYED, ID_VIEW_PREVIEW, L"Pre&view");
     AppendMenuW(xbar, MF_STRING | (g.show_folders ? MF_CHECKED : 0), ID_VIEW_FOLDERS, L"&Folders");
+    AppendMenuW(xbar, MF_STRING | MF_GRAYED, ID_VIEW_PLACESBAR, L"&Places");   // the XP frame's (sync_placesbar)
     AppendMenuW(xbar, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(xbar, MF_STRING | MF_GRAYED, ID_VIEW_PLACES_ICONS, L"&Icons in the Pane");   // the Longhorn frame's groups look
     AppendMenuW(view, MF_POPUP, (UINT_PTR)xbar, L"&Explorer Bar");
@@ -1312,6 +1332,7 @@ static void changed()
 } // namespace lhtool
 
 static void sync_taskpane();
+static void sync_placesbar();
 // the status bar: on in the XP frame, off in the Longhorn one (4051's Explorer
 // default); View > Status Bar remembers it per frame
 static bool status_setting()
@@ -1496,6 +1517,7 @@ static void create_children(HWND frame)
     fonts_changed();
     g.show_taskpane = taskpane::wanted();
     sync_taskpane();
+    sync_placesbar();
 }
 
 // ---- item verbs: context menus, Open With, file operations ------------------------
@@ -2074,9 +2096,22 @@ static void on_command(int id)
     }
     case ID_FORWARD: go_forward(); break;
     case ID_UP: go_up(); break;
+    case ID_VIEW_PLACESBAR:
+        if (g.longhorn) break;
+        g.show_placesbar = !g.show_placesbar;
+        shell::write_setting("places_bar", g.show_placesbar ? "1" : "0");
+        if (g.show_placesbar && g.show_folders) on_command(ID_VIEW_FOLDERS);   // one Explorer bar at a time, as XP's
+        sync_placesbar();
+        layout();
+        break;
     case ID_FOLDERS:
     case ID_VIEW_FOLDERS: {
         g.show_folders = !g.show_folders;
+        if (g.show_folders && g.placesbar) {   // one Explorer bar at a time
+            g.show_placesbar = false;
+            if (!g.folders_once) shell::write_setting("places_bar", "0");
+            sync_placesbar();
+        }
         if (!g.folders_once) shell::write_setting("folders", g.show_folders ? "1" : "0");   // remembered (Explore is not)
         SendMessageW(g.toolbar, TB_CHECKBUTTON, ID_FOLDERS, MAKELONG(g.show_folders, 0));
         lhtool::changed();
@@ -2171,8 +2206,16 @@ static void on_command(int id)
         g_ctx = Ctx(); g_ctx.items = selection(); verb(id); break;
     case ID_PASTE:   // Edit > Paste and Ctrl+V: into the folder shown
         g_ctx = Ctx(); verb(id); break;
-    case ID_BM_ADD: verbs::add_bookmark(current_dir()); places::bookmarks_changed(); break;
-    case ID_BM_ORGANIZE: dialogs::organize_bookmarks(g.frame, g.small, icon_for("folder")); places::bookmarks_changed(); break;
+    case ID_BM_ADD:
+        verbs::add_bookmark(current_dir());
+        places::bookmarks_changed();
+        if (g.placesbar) placesbar::bookmarks_changed(g.placesbar);
+        break;
+    case ID_BM_ORGANIZE:
+        dialogs::organize_bookmarks(g.frame, g.small, icon_for("folder"));
+        places::bookmarks_changed();
+        if (g.placesbar) placesbar::bookmarks_changed(g.placesbar);
+        break;
     default:
         if (id >= ID_BM_FIRST && id <= ID_BM_LAST) go_bookmark((size_t)(id - ID_BM_FIRST));
         else if (id >= ID_OPEN && id <= ID_OPENWITH_LAST) verb(id);   // from the File menu (g_ctx set when it opened)
@@ -2229,6 +2272,32 @@ static void taskpane_more(bool on_selection, int x, int y)
     if (on_selection && !(g_ctx.items = selection()).empty()) verbs::build_item_menu(m);
     else verbs::build_background_menu(m, verbs::BG_VIEW | verbs::BG_ARRANGE | verbs::BG_THUMBNAILS, menu_view(), (int)g.sort);
     track(m, POINT{ x, y });
+}
+
+// XP's places bar (the XP frame only), an Explorer bar as Folders is
+static void placesbar_navigate(void*, const std::string& path) { header_navigate(path); }
+static std::string placesbar_current(void*) { return g.folder ? g.folder->path() : ""; }
+static HIMAGELIST placesbar_images(void*) { return uiicons::large(); }
+static int placesbar_icon(void*, const std::string& key) { return icon_for(key); }
+
+static void sync_placesbar()
+{
+    bool want = !g.longhorn && g.show_placesbar;
+    if (want && !g.placesbar) {
+        placesbar::Host host;
+        host.navigate = placesbar_navigate;
+        host.current = placesbar_current;
+        host.images = placesbar_images;
+        host.icon = placesbar_icon;
+        host.new_window = true;
+        RECT r = { 0, 0, 0, 0 };
+        g.placesbar = placesbar::create(g.frame, IDC_PLACESBAR, r, host, placesbar::standard_places(), g.font);
+    } else if (!want && g.placesbar) {
+        DestroyWindow(g.placesbar);
+        g.placesbar = nullptr;
+    }
+    EnableMenuItem(g_xbar_menu, ID_VIEW_PLACESBAR, MF_BYCOMMAND | (g.longhorn ? MF_GRAYED : MF_ENABLED));
+    CheckMenuItem(g_xbar_menu, ID_VIEW_PLACESBAR, MF_BYCOMMAND | (g.placesbar ? MF_CHECKED : MF_UNCHECKED));
 }
 
 static void sync_taskpane()
@@ -2292,6 +2361,7 @@ static void set_frame_mode(bool lh)
     }
     places::set_longhorn(lh);
     sync_taskpane();
+    sync_placesbar();
     // the folder in the frame's views (XP's or the Longhorn ones), as navigating to it would
     if (g.folder) {
         int v = g.remember_views ? browser::views::lookup(g.folder->path(), g.zoomable) : -1;
@@ -2772,6 +2842,9 @@ int main(int argc, char** argv)
         sync_thumbs_mode();
         g.show_status = status_setting();
         g.show_folders = shell::setting_flag("folders", false);
+        std::string pb = shell::setting("places_bar");   // unset: the portal's (no folder, My Computer, the Desktop)
+        g.show_placesbar = pb.empty() ? dirs.empty() || dirs[0] == "::computer" || dirs[0] == "::desktop" : pb != "0";
+        if (g.show_placesbar && !g.longhorn) g.show_folders = false;   // (one Explorer bar at a time)
         g.show_hidden = shell::setting_flag("show_hidden", false);   // Folder Options, View > Show Hidden Files
     }
     WNDCLASSW wc = {};

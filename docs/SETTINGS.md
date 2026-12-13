@@ -109,6 +109,10 @@ folder may have read whole for their thumbnails each time it is opened, past the
 64; 0: none read whole, the EXIF thumbnails and the cache only). Like every flxp.ini key also `FLXP_THUMBNAILS_NETWORK_BUDGET`
 for one run.
 
+**The XP frame's places bar** (flxp.ini; docs/USAGE.md "The places bar"): `places_bar = 1 | 0`, View > Explorer Bar > Places,
+written when it is chosen there (empty: on in a window started on no folder, My Computer or the Desktop, off in one opened on
+a folder).
+
 **Switches** are `1` or `0` in every file lhde reads (settings.ini, flxp.ini, theme files) and in the `FLXP_<KEY>` /
 `LHSHELL_*` environment; `on`, `off`, `yes`, `no`, `true`, `false` are not accepted: such a value is reported once on stderr
 and taken as unset (the default). One parser each: flxp's `shell::flag_value` (`setting_flag`, `store::flag`), luxshell's

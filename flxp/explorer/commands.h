@@ -37,6 +37,7 @@ enum {
     ID_VIEW_ZOOM_FIRST = 340,         // View > Zoom: browser::ZOOM_MENU_IDS ids (in, out, the levels)
     // (ID_VIEW_ZOOM_FIRST .. +12)
     ID_VIEW_CHOOSEDETAILS = 360,      // View > Choose Details... (browser::choose_details)
+    ID_VIEW_PLACESBAR,                // View > Explorer Bar > Places: the XP frame's places bar (placesbar.h, places_bar)
     ID_HELP_ABOUT = 400, ID_TB_LARGE = 410, ID_TB_SMALL, ID_TB_ADDRESS,
     ID_TOOLS_FOLDEROPTIONS = 420,     // Tools > Folder Options (dialogs::folder_options)
     // item and background verbs (context menus and the File/Edit menus)
@@ -52,5 +53,5 @@ enum {
     // the desktop's own (Arrange Icons By, Properties)
     ID_DESK_AUTOARRANGE = 900, ID_DESK_ALIGN, ID_DESK_PROPERTIES, ID_DESK_BACKGROUND, ID_DESK_PASTELINK,
     IDC_REBAR = 1000, IDC_TOOLBAR, IDC_ADDRESS, IDC_TREE, IDC_LIST, IDC_STATUS, IDC_MENUBAND, IDC_BRAND, IDC_BANDSITE, IDC_BANDCLOSE,
-    IDC_HEADER, IDC_SEARCH, IDC_LHTOOLBAR, IDC_PLACES,
+    IDC_HEADER, IDC_SEARCH, IDC_LHTOOLBAR, IDC_PLACES, IDC_PLACESBAR,
 };

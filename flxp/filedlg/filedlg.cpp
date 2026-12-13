@@ -1,7 +1,7 @@
 // The file dialog (see filedlg.h). The XP look follows XP's comdlg32
 // Explorer-style dialog: the template's lst1 list box is a
 // placeholder the view is created over, stc1 marks where the small toolbar
-// goes, ctl1 is the places bar (a wrapable toolbar themed as "Placesbar"),
+// goes, ctl1 is the places bar (its place and id taken by explorer/placesbar.h),
 // cmb2 the owner-drawn Look in combo, cmb13 the File name
 // combo with edt1 hidden. The Longhorn look ("---- the Longhorn look") keeps
 // the bottom controls' ids and builds the rest from the explorer's browsing
@@ -37,6 +37,7 @@
 #include "sys/sys.h"
 #include "explorer/header.h"
 #include "explorer/places.h"
+#include "explorer/placesbar.h"
 #include "explorer/thumbview.h"
 #include "explorer/viewbutton.h"
 #include "explorer/lhbar.h"
@@ -221,10 +222,16 @@ public:
     std::shared_ptr<shell::Folder> parent() override { return shell::desktop(); }
 };
 
-static std::shared_ptr<shell::Folder> resolve(const std::string& path)
+std::shared_ptr<shell::Folder> virtual_folder(const std::string& path)
 {
     if (path == "::recent") return std::make_shared<RecentFolder>();
     if (path == "::recentplaces") return std::make_shared<RecentFolder>(true);
+    return nullptr;
+}
+
+static std::shared_ptr<shell::Folder> resolve(const std::string& path)
+{
+    if (auto f = virtual_folder(path)) return f;
     return shell::folder_for(path);
 }
 
@@ -345,12 +352,10 @@ enum {
     ID_BAR = 0xa120, ID_BARTB, ID_PANE, ID_HEADER_ID,
     ID_HEADER_FIRST = 0xa140,  // View > Toolbars (header::MENU_IDS)
     ID_SORT_NAME = 0xa110, ID_SORT_SIZE, ID_SORT_TYPE, ID_SORT_DATE, ID_REFRESH, ID_HIDDEN,
-    ID_PLACE_BASE = 0xa200,  // XP IDC_PLACESBAR_BASE
     ID_LIST = 0xa300,
 };
 enum { WM_APP_NAVIGATE = WM_APP + 1 };
 
-struct Place { std::string name, path, icon; };
 struct LookIn { std::string name, path, icon; int indent; };
 
 // The list, its folder, items, views, sort, hidden files and history are the
@@ -361,7 +366,6 @@ struct Dlg : browser::Browser {
     HWND dlg = nullptr, lookin = nullptr, name_cbx = nullptr, name_edit = nullptr, types = nullptr;
     HWND toolbar = nullptr, places = nullptr;   // XP: the small toolbar, the places bar
     Icons icons;
-    std::vector<Place> place_list;
     std::vector<LookIn> lookin_list;
     int current_lookin = -1;
     int type_filter = -1;                    // the Files of type entry in effect
@@ -398,7 +402,6 @@ struct Dlg : browser::Browser {
     SIZE client0 = {0, 0};
     struct Anchor { HWND h; RECT r; int how; };
     std::vector<Anchor> anchors;
-    int place_line = 13;
     HWND extra = nullptr;                    // the caller's controls (Options::extra_create)
     int extra_h = 0;
 };
@@ -522,143 +525,32 @@ static void draw_lookin(Dlg& d, DRAWITEMSTRUCT* di)
 }
 
 // ---- places bar ----
+// XP's ctl1 (placesbar.h): the template's toolbar gives its place and id to the shared bar
 
-static void build_places(Dlg& d)
+static void places_navigate(void* ctx, const std::string& path)
 {
-    std::vector<Place>& P = d.place_list;
-    P.clear();
-    P.push_back({ "My Recent Documents", "::recent", "recent" });
-    P.push_back({ "Desktop", "::desktop", "desktop" });
-    P.push_back({ "Home", shell::home_dir(), "home" });
-    P.push_back({ "My Computer", "::computer", "computer" });
-    for (const shell::Bookmark& b : shell::load_bookmarks()) {
-        std::string p = b.path();
-        if (p.empty()) continue;   // (not stat'ed: a bookmark on a mount whose server does not answer would hang the dialog)
-        P.push_back({ b.display_name(), p, "folder" });
-    }
+    Dlg& d = *(Dlg*)ctx;
+    d.pending_nav = path;
+    PostMessageW(d.dlg, WM_APP_NAVIGATE, 0, 0);
 }
+static std::string places_current(void* ctx) { Dlg& d = *(Dlg*)ctx; return d.folder ? d.folder->path() : ""; }
+static HIMAGELIST places_images(void* ctx) { return ((Dlg*)ctx)->icons.large; }
+static int places_icon(void* ctx, const std::string& key) { return icon_for(((Dlg*)ctx)->icons, key); }
 
-static void fill_places(Dlg& d)
-{
-    HWND tb = d.places;
-    SendMessageW(tb, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
-    SetWindowTheme(tb, L"Placesbar", nullptr);
-    bool themed = GetWindowTheme(tb) != nullptr;
-    // XP: themed = no client edge, opaque, padding 2,2
-    LONG_PTR ex = GetWindowLongPtrW(tb, GWL_EXSTYLE);
-    SetWindowLongPtrW(tb, GWL_EXSTYLE, themed ? (ex & ~WS_EX_CLIENTEDGE) : (ex | WS_EX_CLIENTEDGE));
-    SetWindowPos(tb, nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOMOVE | SWP_FRAMECHANGED);
-    if (themed) SendMessageW(tb, TB_SETPADDING, 0, MAKELPARAM(2, 2));
-    // Our toolbar draws one text row; the items are custom drawn with up to two
-    // (TB_SETMAXTEXTROWS 2 in XP), so the image cell is made one line taller.
-    HDC hdc = GetDC(tb);
-    HFONT old = (HFONT)SelectObject(hdc, (HFONT)SendMessageW(d.dlg, WM_GETFONT, 0, 0));
-    TEXTMETRICW tm = {};
-    GetTextMetricsW(hdc, &tm);
-    SelectObject(hdc, old);
-    ReleaseDC(tb, hdc);
-    d.place_line = tm.tmHeight;
-    SendMessageW(tb, WM_SETFONT, SendMessageW(d.dlg, WM_GETFONT, 0, 0), FALSE);
-    SendMessageW(tb, TB_SETBITMAPSIZE, 0, MAKELONG(32, 32 + d.place_line + 4));
-    SendMessageW(tb, TB_SETMAXTEXTROWS, 1, 0);
-    for (size_t i = 0; i < d.place_list.size(); i++) {
-        TBBUTTON b = {};
-        b.iBitmap = I_IMAGENONE;
-        b.idCommand = ID_PLACE_BASE + (int)i;
-        b.fsState = TBSTATE_ENABLED | TBSTATE_WRAP;
-        b.fsStyle = BTNS_BUTTON | BTNS_NOPREFIX;
-        std::u16string n = W(d.place_list[i].name);
-        b.iString = (INT_PTR)n.c_str();
-        SendMessageW(tb, TB_ADDBUTTONSW, 1, (LPARAM)&b);
-    }
-    RECT rc;
-    GetClientRect(tb, &rc);
-    SendMessageW(tb, TB_SETBUTTONWIDTH, 0, MAKELONG(rc.right - rc.left, rc.right - rc.left));
-    SendMessageW(tb, TB_AUTOSIZE, 0, 0);
-    // XP's five places fill the bar's height (MAXPLACESBARITEMS); make ours the
-    // same size, so the first five fit and bookmarks beyond show when it grows
-    RECT ir = {};
-    if (SendMessageW(tb, TB_GETITEMRECT, 0, (LPARAM)&ir)) {
-        int want = std::max((int)(rc.bottom - rc.top) / 5, 32 + 2 * d.place_line + 8);
-        int have = ir.bottom - ir.top;
-        if (want != have) {
-            SendMessageW(tb, TB_SETBITMAPSIZE, 0, MAKELONG(32, 32 + d.place_line + 4 + want - have));
-            SendMessageW(tb, TB_SETBUTTONWIDTH, 0, MAKELONG(rc.right - rc.left, rc.right - rc.left));
-            SendMessageW(tb, TB_AUTOSIZE, 0, 0);
-        }
-    }
-}
+static RECT child_rect(HWND dlg, HWND h);
 
-static void check_place(Dlg& d)
+static void create_places(Dlg& d)
 {
-    for (size_t i = 0; i < d.place_list.size(); i++)
-        SendMessageW(d.places, TB_CHECKBUTTON, ID_PLACE_BASE + (int)i,
-                     MAKELONG(d.folder && d.place_list[i].path == d.folder->path(), 0));
-}
-
-// Places items are drawn here: icon centred at the top, the name word-wrapped in
-// up to two lines below. Classic: XP's dark (COLOR_BTNSHADOW) bar, white text,
-// edges in highlight / 3D dark shadow; themed: Placesbar::Toolbar parts.
-static LRESULT places_customdraw(Dlg& d, NMTBCUSTOMDRAW* cd)
-{
-    HTHEME th = GetWindowTheme(d.places);
-    HDC hdc = cd->nmcd.hdc;
-    switch (cd->nmcd.dwDrawStage) {
-    case CDDS_PREERASE: {
-        RECT rc;
-        GetClientRect(d.places, &rc);
-        if (th) DrawThemeBackground(th, hdc, 0, 0, &rc, nullptr);
-        else { HBRUSH b = CreateSolidBrush(GetSysColor(COLOR_BTNSHADOW)); FillRect(hdc, &rc, b); DeleteObject(b); }
-        return CDRF_SKIPDEFAULT;
-    }
-    case CDDS_PREPAINT:
-        return CDRF_NOTIFYITEMDRAW;
-    case CDDS_ITEMPREPAINT: {
-        int i = (int)cd->nmcd.dwItemSpec - ID_PLACE_BASE;
-        if (i < 0 || i >= (int)d.place_list.size()) return CDRF_DODEFAULT;
-        RECT rc = cd->nmcd.rc;
-        UINT st = cd->nmcd.uItemState;
-        bool hot = st & CDIS_HOT, pressed = st & CDIS_SELECTED, checked = st & CDIS_CHECKED;
-        COLORREF text = GetSysColor(COLOR_HIGHLIGHTTEXT);
-        int push = 0;
-        if (th) {
-            int state = checked ? (hot ? TS_HOTCHECKED : TS_CHECKED) : pressed ? TS_PRESSED : hot ? TS_HOT : TS_NORMAL;
-            if (state != TS_NORMAL) DrawThemeBackground(th, hdc, TP_BUTTON, state, &rc, nullptr);
-            if (FAILED(GetThemeColor(th, TP_BUTTON, state, TMT_TEXTCOLOR, &text))) text = GetSysColor(COLOR_BTNTEXT);
-        } else if (pressed || checked || hot) {
-            bool sunken = pressed || checked;
-            HPEN hi = CreatePen(PS_SOLID, 1, GetSysColor(sunken ? COLOR_3DDKSHADOW : COLOR_BTNHIGHLIGHT));
-            HPEN lo = CreatePen(PS_SOLID, 1, GetSysColor(sunken ? COLOR_BTNHIGHLIGHT : COLOR_3DDKSHADOW));
-            HGDIOBJ op = SelectObject(hdc, hi);
-            MoveToEx(hdc, rc.left, rc.bottom - 1, nullptr); LineTo(hdc, rc.left, rc.top); LineTo(hdc, rc.right - 1, rc.top);
-            SelectObject(hdc, lo);
-            LineTo(hdc, rc.right - 1, rc.bottom - 1); LineTo(hdc, rc.left - 1, rc.bottom - 1);
-            SelectObject(hdc, op);
-            DeleteObject(hi); DeleteObject(lo);
-            if (sunken) push = 1;
-        }
-        // icon and up to two lines of text, centred as a block
-        std::u16string n = W(d.place_list[(size_t)i].name);
-        HGDIOBJ of = SelectObject(hdc, (HFONT)SendMessageW(d.dlg, WM_GETFONT, 0, 0));
-        RECT calc = { 0, 0, rc.right - rc.left - 4, 0 };
-        DrawTextW(hdc, (LPCWSTR)n.c_str(), (int)n.size(), &calc, DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
-        int lines = calc.bottom > d.place_line ? 2 : 1;
-        int block = 32 + 2 + lines * d.place_line;
-        int top = rc.top + std::max(2, (int)(rc.bottom - rc.top - block) / 2);
-        int img = icon_for(d.icons, d.place_list[(size_t)i].icon);
-        int x = rc.left + (rc.right - rc.left - 32) / 2 + push;
-        ImageList_Draw(d.icons.large, img, hdc, x, top + push, ILD_TRANSPARENT);
-        RECT tr = { rc.left + 2 + push, top + 32 + 2 + push, rc.right - 2 + push, 0 };
-        tr.bottom = tr.top + lines * d.place_line;
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, text);
-        DrawTextW(hdc, (LPCWSTR)n.c_str(), (int)n.size(), &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SelectObject(hdc, of);
-        if ((st & CDIS_FOCUS) && GetFocus() == d.places) { RECT f = rc; InflateRect(&f, -2, -2); DrawFocusRect(hdc, &f); }
-        return CDRF_SKIPDEFAULT;
-    }
-    }
-    return CDRF_DODEFAULT;
+    HWND tb = GetDlgItem(d.dlg, ctl1);
+    RECT r = child_rect(d.dlg, tb);
+    DestroyWindow(tb);
+    placesbar::Host host;
+    host.ctx = &d;
+    host.navigate = places_navigate;
+    host.current = places_current;
+    host.images = places_images;
+    host.icon = places_icon;
+    d.places = placesbar::create(d.dlg, ctl1, r, host, placesbar::standard_places(), (HFONT)SendMessageW(d.dlg, WM_GETFONT, 0, 0));
 }
 
 // ---- small toolbar ----
@@ -805,7 +697,7 @@ void Dlg::shown()
 {
     if (lh) { lh_folder_shown(*this); return; }
     build_lookin(*this);
-    check_place(*this);
+    placesbar::folder_changed(places);
     update_toolbar(*this);
 }
 
@@ -1135,11 +1027,6 @@ static void layout(Dlg& d, int cx, int cy)
         if (a.how & SIZE_Y) r.bottom += dy;
         SetWindowPos(a.h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    if (d.places) {
-        RECT rc;
-        GetClientRect(d.places, &rc);
-        SendMessageW(d.places, TB_SETBUTTONWIDTH, 0, MAKELONG(rc.right - rc.left, rc.right - rc.left));
-    }
     if (d.view != LVS_REPORT) SendMessageW(d.list, LVM_ARRANGE, LVA_DEFAULT, 0);
     InvalidateRect(d.dlg, nullptr, TRUE);
 }
@@ -1338,8 +1225,7 @@ static void init_dialog(Dlg& d, HWND owner)
     if (const char* v = getenv("FLXP_FILEDLG_VIEW")) set_view(d, !strcmp(v, "details") ? LVS_REPORT : !strcmp(v, "icons") ? LVS_ICON : LVS_LIST);
 
     create_toolbar(d);
-    build_places(d);
-    fill_places(d);
+    create_places(d);
 
     // starting folder and name
     std::string name = o.default_name, start = o.initial_dir;
@@ -2264,24 +2150,16 @@ static void drag_selection(Dlg& d)
 
 static LRESULT on_notify(Dlg& d, NMHDR* nm)
 {
-    if (nm->hwndFrom == d.places && nm->code == NM_CUSTOMDRAW) return places_customdraw(d, (NMTBCUSTOMDRAW*)nm);
     if (nm->code == TTN_GETDISPINFOW) {
         NMTTDISPINFOW* di = (NMTTDISPINFOW*)nm;
         static std::u16string tip;
         int id = (int)nm->idFrom;
         const char* t = nullptr;
-        std::string place;
         switch (id) {
         case ID_BACK: t = "Go To Last Folder Visited"; break;
         case ID_UP: t = "Up One Level"; break;
         case ID_NEWFOLDER: t = "Create New Folder"; break;
         case ID_VIEWMENU: t = "View Menu"; break;
-        default:
-            if (id >= ID_PLACE_BASE && id < ID_PLACE_BASE + (int)d.place_list.size()) {
-                const Place& p = d.place_list[(size_t)(id - ID_PLACE_BASE)];
-                place = is_fs_path(p.path) ? p.path : p.name;
-                t = place.c_str();
-            }
         }
         if (t) { tip = W(t); di->lpszText = (LPWSTR)tip.c_str(); }
         return 0;
@@ -2432,10 +2310,6 @@ static void on_command(Dlg& d, int id, int code, HWND ctl)
         }
         return;
     }
-    if (id >= ID_PLACE_BASE && id < ID_PLACE_BASE + (int)d.place_list.size()) {
-        d.pending_nav = d.place_list[(size_t)(id - ID_PLACE_BASE)].path;
-        PostMessageW(d.dlg, WM_APP_NAVIGATE, 0, 0);
-    }
 }
 
 static INT_PTR CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
@@ -2519,7 +2393,7 @@ static INT_PTR CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
         return FALSE;
     case WM_THEMECHANGED:
-        if (d && d->places) { SendMessageW(d->places, TB_SETPADDING, 0, MAKELPARAM(2, 2)); InvalidateRect(d->places, nullptr, TRUE); }
+        if (d && d->places) SendMessageW(d->places, WM_THEMECHANGED, 0, 0);
         return FALSE;
     case WM_DESTROY:
         if (d) {

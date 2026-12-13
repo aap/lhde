@@ -672,6 +672,26 @@ whose `Explorer.chrome` is auto, the 4051 or 4074 header at its Small size (the 
 says longhorn, and the XP chrome for the vision header; it follows luxwm starting, stopping or crashing within a few seconds
 (docs/CLIENT-PROTOCOL.md "Without luxwm").
 
+## The places bar (flxp, XP look)
+
+The XP look's Open and Save dialog and the Explorer's XP frame share XP's places bar, the column of large icons at the
+left of XP's Open dialog: My Recent Documents, Desktop, Home (in My Documents' place: flxp calls the home folder Home
+everywhere; there is no My Network Places, flxp has no such folder), My Computer, then every bookmark (the same bookmarks
+file as the Longhorn pane's Bookmarks group and the Bookmarks menu, re-read when it changes), each one more entry of the
+same kind. It is XP's bar measured on XP's template: 58 x 208 dialog units, 87 x 338 pixels in Tahoma 8, a fifth of that an
+entry (67 px; 66 in the classic look, whose client edge takes 2 px a side), the 32 px icon and up to two lines of the name
+under it, the visual style's Placesbar parts (Luna: its light bar, the white box of the folder shown; classic: XP's grey bar
+with white names). XP never had more than its five places; here the bookmarks after them scroll, with the wheel, the keys or
+a scroll bar that shows when they do not all fit (ours: in the dialog it narrows the entries, in the Explorer the bar widens
+by it). A click opens an entry; the keys are a toolbar's (Up, Down, Home, End, Enter or Space opens, Delete removes a
+bookmark); the menu has Open, Open in New Window (the Explorer) and Remove Bookmark. A bookmark whose folder is not there is
+greyed; whether it is there is asked on a thread of its own, so one on a mount whose server does not answer shows as it is.
+
+In the Explorer it is an Explorer bar, as Folders is, and one of them shows at a time: View > Explorer Bar > Places, remembered
+as `places_bar = 1 | 0` in flxp.ini. Unset, it shows in a window started on no folder, on My Computer or on the Desktop (the
+window flxp opens without an argument, the taskbar's and the start menu's), not in one opened on a folder. The Longhorn frame
+has the places pane instead and no places bar.
+
 ## The Open and Save dialog (flxp-filedialog)
 
 lhde's programs and, through the xdg-desktop-portal backend `flxp-portal`, other programs' file choosers show XP's Open and

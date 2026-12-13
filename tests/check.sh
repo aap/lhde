@@ -148,6 +148,9 @@ else
     tests/headless/typing.sh "$3" > "$T/typing.log" 2>&1; result headless/typing.sh $? "$T/typing.log"
     tests/headless/msgbox.sh "$3" > "$T/msgbox.log" 2>&1; result headless/msgbox.sh $? "$T/msgbox.log"
     tests/headless/filedlg.sh "$3" > "$T/filedlg.log" 2>&1; result headless/filedlg.sh $? "$T/filedlg.log"
+    # XP's places bar: the portal's places and bookmarks, a click opens one, Remove Bookmark, View > Explorer Bar > Places
+    # remembered, none in the Longhorn frame, the Open dialog's the same
+    tests/headless/placesbar.sh "$1" > "$T/placesbar.log" 2>&1; result headless/placesbar.sh $? "$T/placesbar.log"
     tests/headless/filter.sh "$2" > "$T/filter.log" 2>&1; rc=$?
     result "headless/filter.sh$(grep -m1 '^skip' "$T/filter.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/filter.log"
     tests/headless/detailsrow.sh "$3" > "$T/detailsrow.log" 2>&1; rc=$?
