@@ -148,6 +148,12 @@ else
     tests/headless/typing.sh "$3" > "$T/typing.log" 2>&1; result headless/typing.sh $? "$T/typing.log"
     tests/headless/msgbox.sh "$3" > "$T/msgbox.log" 2>&1; result headless/msgbox.sh $? "$T/msgbox.log"
     tests/headless/filedlg.sh "$3" > "$T/filedlg.log" 2>&1; result headless/filedlg.sh $? "$T/filedlg.log"
+    # XP's places bar: the portal's places and bookmarks, a click opens one, Remove Bookmark, View > Explorer Bar > Places
+    # remembered, none in the Longhorn frame, the Open dialog's the same
+    tests/headless/placesbar.sh "$1" > "$T/placesbar.log" 2>&1; result headless/placesbar.sh $? "$T/placesbar.log"
+    # a file added after its folder was left is bold on the next visit (the name's ink in Details), plain on the one after
+    tests/headless/newfiles.sh "$2" > "$T/newfiles.log" 2>&1; rc=$?
+    result "headless/newfiles.sh$(grep -m1 '^skip' "$T/newfiles.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/newfiles.log"
     tests/headless/filter.sh "$2" > "$T/filter.log" 2>&1; rc=$?
     result "headless/filter.sh$(grep -m1 '^skip' "$T/filter.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/filter.log"
     tests/headless/detailsrow.sh "$3" > "$T/detailsrow.log" 2>&1; rc=$?
@@ -207,6 +213,10 @@ else
     # asks the slow tree nothing while the list is scrolled, hovered and selected, in the Longhorn and the XP frame
     tests/headless/slowpath-ui.sh "$1" > "$T/slowpath-ui.log" 2>&1; rc=$?
     result "headless/slowpath-ui.sh$(grep -m1 '^skip' "$T/slowpath-ui.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/slowpath-ui.log"
+    # a bookmark, a remembered folder and the current directory on a mount whose server hangs: flxp's window and the Open
+    # dialog list within 2 s, a hung bookmark opens without holding the window, the main thread asks the hung mount nothing
+    tests/headless/slowportal.sh "$2" > "$T/slowportal.log" 2>&1; rc=$?
+    result "headless/slowportal.sh$(grep -m1 '^skip' "$T/slowportal.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/slowportal.log"
     # a PDF, a PostScript and a DjVu file's thumbnails made by the thumbnailer entries (lhde's share/thumbnailers), in the cache, on screen
     tests/headless/thumbdocs.sh "$2" > "$T/thumbdocs.log" 2>&1; rc=$?
     result "headless/thumbdocs.sh ($(tail -n 1 "$T/thumbdocs.log"))" $rc "$T/thumbdocs.log"

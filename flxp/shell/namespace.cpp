@@ -7,7 +7,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <algorithm>
+#include <condition_variable>
 #include <map>
+#include <mutex>
+#include <thread>
 #include "liblhde/compat.h"
 #include "namespace.h"
 #include "details.h"
@@ -367,6 +370,34 @@ std::shared_ptr<Folder> FsFolder::parent()
     size_t i = path_.find_last_of('/');
     if (i == std::string::npos) return nullptr;
     return std::make_shared<FsFolder>(i == 0 ? "/" : path_.substr(0, i));
+}
+
+Probe probe_folder(const std::string& path, int ms)
+{
+    struct State {
+        std::mutex lock;
+        std::condition_variable cv;
+        bool done = false;
+        Probe answer;
+    };
+    auto st = std::make_shared<State>();
+    std::thread([st, path] {
+        Probe p;
+        p.on_network = thumbs::on_network(path);
+        struct stat sb;
+        p.answer = stat(path.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode) ? Probe::Folder : Probe::NotFolder;
+        std::lock_guard<std::mutex> l(st->lock);
+        st->answer = p;
+        st->done = true;
+        st->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> l(st->lock);
+    if (st->cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return st->done; })) return st->answer;
+    thumbs::assume_network(path);
+    Probe none;
+    none.answer = Probe::NoAnswer;
+    none.on_network = true;
+    return none;
 }
 
 std::shared_ptr<Folder> folder_for(const std::string& path, bool known_folder)

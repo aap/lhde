@@ -619,6 +619,69 @@ void subitem_image(Browser& b, NMLVDISPINFOW* di)
     else if (thumbview::active()) di->item.iImage = thumbview::icon_image(key);
 }
 
+// ---- new since the last visit (ROX-Filer's bold new files; XP had nothing like it) -------------------------------------
+
+static bool new_files_on() { return shell::setting_flag("new_files", true); }
+
+bool is_new(const Browser& b, const Item& it)
+{
+    return b.new_since && !(it.flags & shell::IsPending) && it.mtime > b.new_since;
+}
+
+void leave_folder(Browser& b)
+{
+    if (!b.folder || !b.folder->is_filesystem() || !new_files_on()) return;
+    shell::folderviews::set_seen(b.folder->path(), (int64_t)time(nullptr));
+}
+
+static void enter_folder(Browser& b)
+{
+    b.new_since = b.folder && b.folder->is_filesystem() && new_files_on() ? shell::folderviews::get(b.folder->path()).seen : 0;
+}
+
+static HFONT bold_of(HFONT font)
+{
+    static std::map<HFONT, HFONT> made;
+    auto it = made.find(font);
+    if (it != made.end()) return it->second;
+    LOGFONTW lf = {};
+    GetObjectW(font ? font : GetStockObject(DEFAULT_GUI_FONT), sizeof lf, &lf);
+    lf.lfWeight = FW_BOLD;
+    HFONT bold = CreateFontIndirectW(&lf);
+    made[font] = bold;
+    return bold;
+}
+
+LRESULT custom_draw(Browser& b, NMLVCUSTOMDRAW* cd)
+{
+    switch (cd->nmcd.dwDrawStage) {
+    case CDDS_PREPAINT:
+        return b.new_since ? CDRF_NOTIFYITEMDRAW : CDRF_DODEFAULT;
+    case CDDS_ITEMPREPAINT:
+    case CDDS_ITEMPREPAINT | CDDS_SUBITEM: {
+        size_t i = (size_t)cd->nmcd.lItemlParam;
+        bool bold = i < b.items.size() && is_new(b, b.items[i]);
+        bool sub = cd->nmcd.dwDrawStage & CDDS_SUBITEM;
+        if (sub && cd->iSubItem != 0) bold = false;   // Details: the name only
+        HFONT font = (HFONT)SendMessageW(b.list, WM_GETFONT, 0, 0);
+        SelectObject(cd->nmcd.hdc, bold ? bold_of(font) : font);
+        bool report = (GetWindowLongW(b.list, GWL_STYLE) & LVS_TYPEMASK) == LVS_REPORT;
+        return CDRF_NEWFONT | (!sub && report ? CDRF_NOTIFYSUBITEMDRAW : 0);
+    }
+    }
+    return CDRF_DODEFAULT;
+}
+
+static void trace_new(const Browser& b)
+{
+    static bool trace = getenv("FLXP_TRACE_NEW") != nullptr;
+    if (!trace) return;
+    std::string names;
+    for (const Item& it : b.items) if (is_new(b, it)) names += (names.empty() ? "" : "|") + it.name;
+    fprintf(stderr, "new: %s: %s\n", b.folder ? b.folder->path().c_str() : "", names.c_str());
+    fflush(stderr);
+}
+
 void fill_list(Browser& b)
 {
     b.filling = true;
@@ -629,6 +692,7 @@ void fill_list(Browser& b)
     if (b.grouped || !b.group_titles.empty()) make_groups(b, group_of);
     for (size_t i = 0; i < b.items.size(); i++) put_item(b, i, group_of.empty() ? -1 : group_of[i], true);
     thumbview::fill(b.items);   // Thumbnails view: the squares instead of the icons
+    trace_new(b);
     if (!group_of.empty()) SendMessageW(b.list, LVM_ARRANGE, LVA_DEFAULT, 0);
     SendMessageW(b.list, WM_SETREDRAW, TRUE, 0);
     if (!b.select_after_refresh.empty() && !b.listing) {   // (a slow folder's: when its names are in)
@@ -1096,10 +1160,17 @@ void listed(Browser& b)
 }
 
 // A folder on a network mount is not stat'ed here (a round trip on the window's thread, and a server that does not
-// answer would hang it): its listing says whether it is one (read_done). Anything else as the host resolves it.
+// answer would hang it): its listing says whether it is one (read_done). Whether a path is on one is asked off the
+// window's thread (shell::probe_folder): a path that gives no answer in a quarter of a second is taken for one. Anything
+// else as the host resolves it.
 static std::shared_ptr<shell::Folder> resolve_now(Browser& b, const std::string& path)
 {
-    if (!path.empty() && path[0] == '/' && shell::thumbs::on_network(path)) return shell::folder_for(path, true);
+    if (!path.empty() && path[0] == '/') {
+        if (shell::thumbs::known_network(path)) return shell::folder_for(path, true);   // (an entry of a network folder)
+        shell::Probe p = shell::probe_folder(path);
+        if (p.answer == shell::Probe::NotFolder) return nullptr;
+        if (p.on_network) return shell::folder_for(path, true);
+    }
     return b.resolve(path);
 }
 
@@ -1172,9 +1243,11 @@ bool navigate(Browser& b, const std::string& path, bool record)
     }
     if (changed) thumbview::folder_changed();
     if (changed && b.folder && b.remember_views) views::leaving(b.folder->path(), view_code(b));
+    if (changed) leave_folder(b);
     if (changed && per_folder(b)) save_columns(b);   // the widths dragged to in the folder left
     std::string from = b.folder ? b.folder->path() : "";
     b.folder = f;
+    if (changed) enter_folder(b);
     if (changed) folder_columns(b);                  // its own columns, else the default (XP's per-folder bag)
     if (changed) {
         int v = b.remember_views ? views::lookup(f->path(), b.zoomable) : -1;

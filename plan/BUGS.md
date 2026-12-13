@@ -18,6 +18,10 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
 - 2026-10-31 The Filter box's text sits 2 px higher and 1 px further left than 4074's (Jade, 4074-dwm.png: cap top 8 px below the
   box's top, 5 px in; ours 6 and 4): 4074's box is not a plain Edit with a client edge (1 px rounded border).
 - 2026-11-15 Shell.start_icon: the Explorer's brand band changes only at its next theme change, not live as the taskbar does.
+- 2026-12-13 My Recent Documents (filedlg's RecentFolder, the Explorer's and the dialog's places bar) stats every recent file on the
+  window's thread when opened: one on a mount whose server does not answer holds the window (startup does not touch it).
+- 2026-12-13 The places bar takes no drops (the Longhorn pane makes a dropped folder a bookmark) and has no Rename; XP's bar had neither.
+- 2026-12-13 New files in bold compare Date Modified only: a file copied in with its date kept (cp -p, an unpacked archive) is not bold.
 - 2026-11-01 5048 and 5112: Display Properties still offers Small/Big/Concept header sizes for them; the Vista era has none.
 - 2026-11-09 While a filter is on, 4051's band still says "N items in this folder" for the items shown (the status bar: "N of M").
 - 2026-11-09 The panes do not follow an attribute changed by another program: changed_on_disk() refreshes the rows, not the Details

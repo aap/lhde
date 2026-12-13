@@ -83,6 +83,11 @@ gdi::Bitmap* cached_thumbnail(const std::string& path, int cache_size);
 // answered from what is known of the folder the path is in (one statfs per folder, the Folder's own slow() included:
 // a round trip on a network mount); only an entry of a local folder is asked about itself (a mount point under it).
 bool on_network(const std::string& path);
+// From now on on_network() takes path, and what is in it, for one on a network mount without asking: a path whose server
+// did not answer in time (shell::probe_folder), so that nothing asks it again on the window's thread
+void assume_network(const std::string& path);
+// What on_network() knows already, without asking: path, or the folder it is in, is on a network mount
+bool known_network(const std::string& path);
 // A picture's width and height from its header (PNG, JPEG, GIF, BMP, WebP), without decoding it
 bool picture_size(const std::string& path, int* w, int* h);
 

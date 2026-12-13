@@ -16,10 +16,17 @@
 // re-entrant per thread like DialogBox.
 #pragma once
 #include <stdint.h>
+#include <memory>
 #include <string>
 #include <vector>
 
+namespace shell { class Folder; }
+
 namespace filedlg {
+
+// The dialog's own folders: My Recent Documents ("::recent", the files of recently-used.xbel, newest first) and the
+// Longhorn look's Recent Places ("::recentplaces", their folders); null for any other path. (The Explorer's places bar.)
+std::shared_ptr<shell::Folder> virtual_folder(const std::string& path);
 
 enum class Mode { Open, Save, Folder };
 

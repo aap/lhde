@@ -110,7 +110,14 @@ static const char template_text[] =
     "folders =\n"
     "# The places pane (Places and Bookmarks) where the Folders tree is when that\n"
     "# is off: 1 or 0 (auto: 1).\n"
-    "places_pane =\n";
+    "places_pane =\n"
+    "# The XP frame's places bar, XP's Open dialog's column of places and bookmarks\n"
+    "# (View > Explorer Bar > Places, remembered here): 1 or 0 (auto: in a window\n"
+    "# started on no folder, My Computer or the Desktop).\n"
+    "places_bar =\n"
+    "# An entry newer than the last time a window left its folder is drawn in bold\n"
+    "# (after ROX-Filer; the time kept in flxp-views): 1 or 0 (auto: 1).\n"
+    "new_files =\n";
 
 bool write_settings_template()
 {

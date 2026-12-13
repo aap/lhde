@@ -83,6 +83,10 @@ struct Browser {
     bool select_parent = false;                      // going up selects the folder we came from (the file dialog, XP)
     bool record_same = true;                         // navigate() to the folder shown still records history (the explorer)
     bool grouped = false;                            // group view by type in the icon views (LVM_ENABLEGROUPVIEW)
+    // New since the last visit, after ROX-Filer (XP had nothing like it): an entry whose date is later than the time a
+    // window last left this folder (flxp-views' seen) is drawn in bold, in Details its name; 0: nothing is (a folder
+    // never left, new_files = 0 in flxp.ini)
+    int64_t new_since = 0;
     // Thumbnails: XP's view (false: choosing another view ends it); in the
     // Longhorn hosts thumbnails show in every view unless the thumbnails setting
     // (shell/thumbs.h enabled_for) is off for the folder
@@ -183,6 +187,11 @@ void sort_by_column(Browser& b, int index);   // a header click: that column, ag
 // LVN_GETDISPINFOW: a Color subitem's image, its swatch in the list's small images (a provisional look)
 void subitem_image(Browser& b, NMLVDISPINFOW* di);
 void fill_list(Browser& b);            // the list from b.items (sorted), the selection after refresh
+bool is_new(const Browser& b, const Item& it);   // later than new_since (a slow folder's entry: once its stat is in)
+// NM_CUSTOMDRAW from the list (the host's WM_NOTIFY): the new entries' names in bold
+LRESULT custom_draw(Browser& b, NMLVCUSTOMDRAW* cd);
+// The window leaves the folder shown (it closes): its seen time is now (navigate() does it for a folder left for another)
+void leave_folder(Browser& b);
 // More of b.items at the end of the list as they are (a search's results while they come: not sorted, no groups), and
 // one item's text again after a change of it
 void append_list(Browser& b, size_t from);

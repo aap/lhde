@@ -150,23 +150,42 @@ static void load()
         Record r;
         size_t tab = line.rfind('\t');
         if (tab == std::string::npos || !tab) continue;
-        if (line.compare(tab + 1, 8, "columns=") == 0) {
-            r.columns = line.substr(tab + 9);
+        // the named fields from the end (columns=, seen=), then the view
+        for (;;) {
+            if (line.compare(tab + 1, 8, "columns=") == 0) r.columns = line.substr(tab + 9);
+            else if (line.compare(tab + 1, 5, "seen=") == 0) r.seen = atoll(line.c_str() + tab + 6);
+            else break;
             line.resize(tab);
             tab = line.rfind('\t');
-            if (tab == std::string::npos || !tab) continue;
+            if (tab == std::string::npos || !tab) break;
         }
+        if (tab == std::string::npos || !tab) continue;
         r.view = line.substr(tab + 1);
-        if (!r.view.empty() || !r.columns.empty()) g_records[line.substr(0, tab)] = r;
+        if (!r.view.empty() || !r.columns.empty() || r.seen) g_records[line.substr(0, tab)] = r;
     }
 }
 
+static bool empty(const Record& r) { return r.view.empty() && r.columns.empty() && !r.seen; }
+
 static void save()
 {
+    // the folders kept only for their seen time: the SEEN_KEPT last seen
+    std::vector<int64_t> only;
+    for (const auto& r : g_records)
+        if (r.second.view.empty() && r.second.columns.empty() && r.second.seen) only.push_back(r.second.seen);
+    int64_t oldest = 0;
+    if (only.size() > SEEN_KEPT) {
+        std::nth_element(only.begin(), only.end() - SEEN_KEPT, only.end());
+        oldest = *(only.end() - SEEN_KEPT);
+    }
     std::string out;
-    for (const auto& r : g_records) {
-        if (r.second.view.empty() && r.second.columns.empty()) continue;
-        out += r.first + '\t' + r.second.view + (r.second.columns.empty() ? "" : "\tcolumns=" + r.second.columns) + '\n';
+    for (auto it = g_records.begin(); it != g_records.end();) {
+        const Record& r = it->second;
+        if (r.view.empty() && r.columns.empty() && r.seen < oldest) { it = g_records.erase(it); continue; }
+        if (!empty(r))
+            out += it->first + '\t' + r.view + (r.columns.empty() ? "" : "\tcolumns=" + r.columns) +
+                   (r.seen ? "\tseen=" + std::to_string((long long)r.seen) : "") + '\n';
+        ++it;
     }
     write_file_atomic(path(), out);
     stat(path().c_str(), &g_stamp);
@@ -187,7 +206,19 @@ static void set(const std::string& folder, std::string Record::*field, const std
     if (it == g_records.end() ? value.empty() : it->second.*field == value) return;
     Record& r = g_records[folder];
     r.*field = value;
-    if (r.view.empty() && r.columns.empty()) g_records.erase(folder);
+    if (empty(r)) g_records.erase(folder);
+    save();
+}
+
+void set_seen(const std::string& folder, int64_t when)
+{
+    if (folder.empty()) return;
+    load();
+    auto it = g_records.find(folder);
+    if (it == g_records.end() ? !when : it->second.seen == when) return;
+    Record& r = g_records[folder];
+    r.seen = when;
+    if (empty(r)) g_records.erase(folder);
     save();
 }
 
@@ -200,7 +231,7 @@ static void forget(std::string Record::*field)
     bool any = false;
     for (auto it = g_records.begin(); it != g_records.end();) {
         if (!(it->second.*field).empty()) { (it->second.*field).clear(); any = true; }
-        if (it->second.view.empty() && it->second.columns.empty()) it = g_records.erase(it); else ++it;
+        if (empty(it->second)) it = g_records.erase(it); else ++it;
     }
     if (any) save();
 }

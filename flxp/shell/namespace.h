@@ -66,6 +66,16 @@ public:
 // Resolve any path (filesystem or virtual) to a folder; null if it isn't one. known_folder: the path is a folder a
 // listing gave (the tree's nodes), not stat'ed again (a round trip on a network mount)
 std::shared_ptr<Folder> folder_for(const std::string& path, bool known_folder = false);
+// Whether an absolute path is a folder, asked on a thread of its own and waited for ms at most: a folder (on_network: it is
+// on a network mount, so not stat'ed again on the window's thread: folder_for(path, true)), not one (or gone), or no answer in time, a server
+// that does not answer: the path is then taken for a folder on a network mount (thumbs::assume_network), whose listing
+// (shell::Reader's opendir, off the window's thread) says whether it is one. A thread stuck in the call is left to end on
+// its own. So a bookmark, an argument or the current directory on a hung mount costs the window's thread ms, not the hang.
+struct Probe {
+    enum Answer { Folder, NotFolder, NoAnswer } answer = NotFolder;
+    bool on_network = false;    // Folder: on a network mount; NoAnswer: always
+};
+Probe probe_folder(const std::string& path, int ms = 250);
 std::shared_ptr<Folder> desktop();           // the root of the namespace
 std::shared_ptr<Folder> home();
 
