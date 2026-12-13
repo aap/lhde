@@ -12,6 +12,7 @@
 // -comment:150". A column the text does not name (an older file listed only the shown
 // ones; a column added later) follows the named ones, hidden, at its default width.
 #pragma once
+#include <stdint.h>
 #include <string>
 #include <vector>
 
@@ -44,15 +45,19 @@ void reorder_shown(Layout& l, const std::vector<int>& order);
 } // namespace columns
 
 // ---- what the Explorer remembers per folder: $XDG_STATE_HOME/lhde/flxp-views ----------
-// One line per folder: "PATH\tVIEW", or "PATH\tVIEW\tcolumns=LAYOUT" when the folder's
-// Details columns differ from the default (flxp-columns); VIEW may be empty when only the
-// columns are kept. Re-read when another window wrote the file.
+// One line per folder: "PATH\tVIEW", then "\tcolumns=LAYOUT" when the folder's Details
+// columns differ from the default (flxp-columns) and "\tseen=SECONDS" (the Unix time a
+// window last left it: what is newer is new, browser.h new_since); VIEW may be empty when
+// only the others are kept. Re-read when another window wrote the file. Of the folders
+// kept only for their seen time, the SEEN_KEPT last seen are kept.
 namespace folderviews {
 
-struct Record { std::string view, columns; };
+enum { SEEN_KEPT = 2000 };
+struct Record { std::string view, columns; int64_t seen = 0; };
 Record get(const std::string& folder);
 void set_view(const std::string& folder, const std::string& view);      // "" forgets the folder's view
 void set_columns(const std::string& folder, const std::string& layout); // "" forgets its columns
+void set_seen(const std::string& folder, int64_t when);                 // 0 forgets it
 void forget_views();                                                     // every folder's view
 void forget_columns();                                                   // every folder's columns
 

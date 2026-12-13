@@ -2180,6 +2180,8 @@ static LRESULT on_notify(Dlg& d, NMHDR* nm)
     }
     if (nm->hwndFrom != d.list) return 0;
     switch (nm->code) {
+    case NM_CUSTOMDRAW:
+        return browser::custom_draw(d, (NMLVCUSTOMDRAW*)nm);
     case LVN_BEGINDRAG:
         drag_selection(d);
         return 0;
@@ -2397,6 +2399,7 @@ static INT_PTR CALLBACK dlg_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return FALSE;
     case WM_DESTROY:
         if (d) {
+            browser::leave_folder(*d);   // (its seen time: what is new on the next visit)
             if (d->name_edit && d->edit_proc) SetWindowLongPtrW(d->name_edit, GWLP_WNDPROC, (LONG_PTR)d->edit_proc);
             RemovePropW(d->name_edit, L"flxp_filedlg");
             if (d->lh) {

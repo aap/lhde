@@ -872,6 +872,15 @@ only what the window's chrome has, in the words of its era:
 - the Longhorn file dialog: View > Toolbars, the same elements and Toolbar Size, kept apart from the Explorer's
   (`filedlg_header_size`, small unless set; the elements fall back to the Explorer's).
 
+### New files in bold
+
+A file or folder that is newer than the last time you looked at its folder is drawn in bold, in every view of the Explorer
+and the file dialog (in Details its name); a choice after ROX-Filer, XP had nothing like it. "Looked at" is when a window last
+left the folder, for another one or by closing: that time is kept per folder in `flxp-views` (`seen=`), so what is bold is
+what appeared or changed since the last visit, not since some minutes ago, and the visit after that shows it plain. A folder
+never left shows nothing bold. The date compared is the entry's Date Modified (on a network mount the entry turns bold when
+its stat comes in). `new_files = 0` in `flxp.ini` turns it off (and nothing is written).
+
 ## The Explorer's details and task band (flxp)
 
 What the Explorer says about the folder shown or the selection comes from one model (`flxp/shell/details.h`) shown two ways.

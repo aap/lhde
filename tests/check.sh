@@ -151,6 +151,9 @@ else
     # XP's places bar: the portal's places and bookmarks, a click opens one, Remove Bookmark, View > Explorer Bar > Places
     # remembered, none in the Longhorn frame, the Open dialog's the same
     tests/headless/placesbar.sh "$1" > "$T/placesbar.log" 2>&1; result headless/placesbar.sh $? "$T/placesbar.log"
+    # a file added after its folder was left is bold on the next visit (the name's ink in Details), plain on the one after
+    tests/headless/newfiles.sh "$2" > "$T/newfiles.log" 2>&1; rc=$?
+    result "headless/newfiles.sh$(grep -m1 '^skip' "$T/newfiles.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/newfiles.log"
     tests/headless/filter.sh "$2" > "$T/filter.log" 2>&1; rc=$?
     result "headless/filter.sh$(grep -m1 '^skip' "$T/filter.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/filter.log"
     tests/headless/detailsrow.sh "$3" > "$T/detailsrow.log" 2>&1; rc=$?

@@ -30,7 +30,7 @@ Two directories, one rule each. liblhde gives every path (`lhde_config_file`, `l
 | `luxshell-mfu.ini` | launch counts (`[mfu]` desktop id = count last-launch-epoch) |
 | `luxshell-notifications` | the notification history (tab-separated, newest last, at most 100) |
 | `luxshell-icons/<size>/` | icons converted to square PNGs (ImageMagick) |
-| `flxp-views` | per folder, one line: `PATH<tab>VIEW` (`icons@48`, `details`, `tiles@48+nonames`, ...), and `<tab>columns=LAYOUT` when the folder's Details columns differ from the default (VIEW may then be empty) |
+| `flxp-views` | per folder, one line: `PATH<tab>VIEW` (`icons@48`, `details`, `tiles@48+nonames`, ...), and `<tab>columns=LAYOUT` when the folder's Details columns differ from the default, `<tab>seen=SECONDS` the Unix time a window last left it (what is newer is drawn bold, docs/USAGE.md "New files in bold"; the 2000 last seen of the folders kept only for it) (VIEW may then be empty) |
 | `flxp-columns` | the default Details columns, one LAYOUT: every column in order, a hidden one with `-`, each with its width (`name:180 size:96 type:120 modified:120 -description:180 tags:120 -comment:150 -color:100`); a column it does not name is hidden |
 | `flxp-view-sizes` | the size each view had last |
 | `flxp-tags` | the tags last added (Add Tag..., the Properties sheet), one a line, the latest first, at most 100: the tag boxes offer them |
@@ -108,6 +108,9 @@ class is one of the terminals there; a terminal of another class is added in `~/
 folder may have read whole for their thumbnails each time it is opened, past the cache and the JPEGs' EXIF thumbnails (empty:
 64; 0: none read whole, the EXIF thumbnails and the cache only). Like every flxp.ini key also `FLXP_THUMBNAILS_NETWORK_BUDGET`
 for one run.
+
+**New files in bold** (flxp.ini; docs/USAGE.md "New files in bold"): `new_files = 1 | 0` (empty: 1), an entry newer than
+the last time a window left its folder drawn in bold; 0 neither draws nor records it.
 
 **The XP frame's places bar** (flxp.ini; docs/USAGE.md "The places bar"): `places_bar = 1 | 0`, View > Explorer Bar > Places,
 written when it is chosen there (empty: on in a window started on no folder, My Computer or the Desktop, off in one opened on

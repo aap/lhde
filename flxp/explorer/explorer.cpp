@@ -1859,6 +1859,8 @@ static LRESULT on_notify(NMHDR* nm)
     if (nm->hwndFrom == g.list) {
         if (getenv("FLXP_DEBUG") && (nm->code == NM_CLICK || nm->code == NM_DBLCLK || nm->code == NM_RCLICK)) fprintf(stderr, "list notify %d\n", (int)nm->code);
         switch (nm->code) {
+        case NM_CUSTOMDRAW:
+            return browser::custom_draw(g, (NMLVCUSTOMDRAW*)nm);
         case NM_DBLCLK: {
             NMITEMACTIVATE* ia = (NMITEMACTIVATE*)nm;
             if (getenv("FLXP_DEBUG")) fprintf(stderr, "list dblclk item %d\n", ia->iItem);
@@ -2590,6 +2592,7 @@ static LRESULT CALLBACK frame_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case WM_DESTROY:
         if (g.list) browser::save_columns(g);   // (the widths dragged to)
+        browser::leave_folder(g);               // (its seen time: what is new on the next visit)
         PostQuitMessage(0);
         return 0;
     }
