@@ -1096,10 +1096,16 @@ void listed(Browser& b)
 }
 
 // A folder on a network mount is not stat'ed here (a round trip on the window's thread, and a server that does not
-// answer would hang it): its listing says whether it is one (read_done). Anything else as the host resolves it.
+// answer would hang it): its listing says whether it is one (read_done). Whether a path is on one is asked off the
+// window's thread (shell::probe_folder): a path that gives no answer in a quarter of a second is taken for one. Anything
+// else as the host resolves it.
 static std::shared_ptr<shell::Folder> resolve_now(Browser& b, const std::string& path)
 {
-    if (!path.empty() && path[0] == '/' && shell::thumbs::on_network(path)) return shell::folder_for(path, true);
+    if (!path.empty() && path[0] == '/') {
+        shell::Probe p = shell::probe_folder(path);
+        if (p.answer == shell::Probe::NotFolder) return nullptr;
+        if (p.on_network) return shell::folder_for(path, true);
+    }
     return b.resolve(path);
 }
 

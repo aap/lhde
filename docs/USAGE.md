@@ -724,7 +724,12 @@ also says whether the folder is still there; when it is not, the window goes bac
 list comes in when they are; the folder tree looks inside a folder the same way, its node getting its children when they
 are in. A folder whose server does not answer holds that thread and nothing else: the window, its menus and Back work, a
 later folder is read by another thread (four at most at once; a fifth waits for one of them), and what the stuck one reads
-when the server answers is dropped if the window has gone elsewhere. F5 reads the names and every stat again (the rows
+when the server answers is dropped if the window has gone elsewhere. Before a folder is opened (a bookmark, the address,
+a folder on the command line, the current directory flxp was started in) whether it is a folder and on a network mount is
+asked on a thread of its own: a path that gives no answer in a quarter of a second is taken for a folder on a network mount
+and opened as above, so a bookmark on a mount whose server is down costs the window a quarter of a second, not the hang.
+Nothing the Explorer or the Open dialog reads when it starts touches a bookmark's folder (the places pane, the places bar
+and the Bookmarks menu show a bookmark by its name). F5 reads the names and every stat again (the rows
 shown stay until the new list is in), a change seen on disk (inotify: what this machine changed) reads the names again and
 stats the new entries; when only stored properties come in (the selection's, a column's) just those rows are set again. What you ask
 for yourself (opening a file, Properties, Add Tag, copying) still reads the files it needs while you wait.

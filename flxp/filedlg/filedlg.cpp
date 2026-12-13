@@ -533,7 +533,7 @@ static void build_places(Dlg& d)
     P.push_back({ "My Computer", "::computer", "computer" });
     for (const shell::Bookmark& b : shell::load_bookmarks()) {
         std::string p = b.path();
-        if (p.empty() || !is_dir(p)) continue;
+        if (p.empty()) continue;   // (not stat'ed: a bookmark on a mount whose server does not answer would hang the dialog)
         P.push_back({ b.display_name(), p, "folder" });
     }
 }

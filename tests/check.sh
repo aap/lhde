@@ -207,6 +207,10 @@ else
     # asks the slow tree nothing while the list is scrolled, hovered and selected, in the Longhorn and the XP frame
     tests/headless/slowpath-ui.sh "$1" > "$T/slowpath-ui.log" 2>&1; rc=$?
     result "headless/slowpath-ui.sh$(grep -m1 '^skip' "$T/slowpath-ui.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/slowpath-ui.log"
+    # a bookmark, a remembered folder and the current directory on a mount whose server hangs: flxp's window and the Open
+    # dialog list within 2 s, a hung bookmark opens without holding the window, the main thread asks the hung mount nothing
+    tests/headless/slowportal.sh "$2" > "$T/slowportal.log" 2>&1; rc=$?
+    result "headless/slowportal.sh$(grep -m1 '^skip' "$T/slowportal.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/slowportal.log"
     # a PDF, a PostScript and a DjVu file's thumbnails made by the thumbnailer entries (lhde's share/thumbnailers), in the cache, on screen
     tests/headless/thumbdocs.sh "$2" > "$T/thumbdocs.log" 2>&1; rc=$?
     result "headless/thumbdocs.sh ($(tail -n 1 "$T/thumbdocs.log"))" $rc "$T/thumbdocs.log"

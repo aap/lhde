@@ -2709,13 +2709,32 @@ int main(int argc, char** argv)
         shell::properties(nullptr, paths);
         return 0;
     }
-    // Split the arguments: folders get windows, files are opened.
+    // Split the arguments: folders get windows, files are opened. (A path whose server does not answer is a folder: the
+    // window shows at once and its listing says, shell::probe_folder.)
     std::vector<std::string> dirs, files;
     for (std::string a : args) {
         std::string p = shell::path_from_uri(a);
         if (!p.empty()) a = p;
         struct stat st;
-        if (a.rfind("::", 0) == 0 || (stat(a.c_str(), &st) == 0 && S_ISDIR(st.st_mode))) dirs.push_back(a);
+        char cwd[PATH_MAX];
+        if (!a.empty() && a[0] != '/' && a.rfind("::", 0) != 0 && getcwd(cwd, sizeof cwd)) {   // "." "sub/.." as the folders
+            std::vector<std::string> parts;
+            std::string all = std::string(cwd) + "/" + a;
+            for (size_t i = 0; i <= all.size();) {
+                size_t j = all.find('/', i);
+                if (j == std::string::npos) j = all.size();
+                std::string s = all.substr(i, j - i);
+                if (s == "..") { if (!parts.empty()) parts.pop_back(); }
+                else if (!s.empty() && s != ".") parts.push_back(s);
+                i = j + 1;
+            }
+            a.clear();
+            for (const std::string& s : parts) a += "/" + s;
+            if (a.empty()) a = "/";
+        }
+        shell::Probe probe;
+        if (!a.empty() && a[0] == '/') probe = shell::probe_folder(a);
+        if (a.rfind("::", 0) == 0 || probe.answer != shell::Probe::NotFolder) dirs.push_back(a);
         else if (stat(a.c_str(), &st) == 0) files.push_back(a);
         else fprintf(stderr, "flxp: %s: no such file or folder\n", a.c_str());
     }
