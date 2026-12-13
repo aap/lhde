@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "internal.h"
 #include <ctype.h>
+#include <regex.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +74,127 @@ static char *trigram_match(const char *v)
     }
     *p = 0;
     return o;
+}
+
+/* ---- regular expressions ------------------------------------------------------------------------------------------- */
+
+static int utf8_chars(const char *s, size_t n)
+{
+    int k = 0;
+    for (size_t i = 0; i < n; i++) if (((unsigned char)s[i] & 0xc0) != 0x80) k++;
+    return k;
+}
+
+/* past the bracket expression starting at p ('['): "[^]a]", "[[:alpha:]_]" */
+static const char *skip_bracket(const char *p)
+{
+    p++;
+    if (*p == '^') p++;
+    if (*p == ']') p++;
+    while (*p && *p != ']') {
+        if (*p == '[' && (p[1] == ':' || p[1] == '.' || p[1] == '=')) {   /* [:class:], [.coll.], [=equiv=] */
+            char close = p[1];
+            const char *e = p + 2;
+            while (*e && !(e[0] == close && e[1] == ']')) e++;
+            p = *e ? e + 2 : e;
+        } else p++;
+    }
+    return *p ? p + 1 : p;
+}
+
+int lhcat_re_literal(const char *re, int path, char *out, size_t n)
+{
+    char cur[1024], best[1024];
+    size_t cl = 0, bl = 0;
+    long atom = -1;                     /* where the last atom starts in cur (-1: it was not a literal character) */
+    int depth = 0, alt = 0;
+#define END_RUN() do { if (utf8_chars(cur, cl) > utf8_chars(best, bl)) { memcpy(best, cur, cl); bl = cl; } cl = 0; atom = -1; } while (0)
+    for (const char *p = re ? re : ""; *p;) {
+        unsigned char ch = (unsigned char)*p;
+        if (ch == '\\') {
+            if (!p[1]) break;
+            if (depth == 0 && ispunct((unsigned char)p[1]) && !(path && p[1] == '/')) {
+                if (cl + 1 < sizeof cur) { atom = (long)cl; cur[cl++] = p[1]; }
+            } else if (depth == 0) END_RUN();   /* \w, \b, \1: not a character as it is */
+            p += 2;
+            continue;
+        }
+        if (ch == '[') { if (depth == 0) END_RUN(); p = skip_bracket(p); continue; }
+        if (ch == '(') { if (depth++ == 0) END_RUN(); p++; continue; }
+        if (ch == ')') { if (depth > 0) depth--; atom = -1; p++; continue; }
+        if (depth > 0) { p++; continue; }
+        if (ch == '|') { alt = 1; break; }   /* either side may match: nothing is certain */
+        if (ch == '*' || ch == '?') {
+            if (atom >= 0) cl = (size_t)atom;
+            END_RUN();
+            p++;
+            continue;
+        }
+        if (ch == '+') { END_RUN(); p++; continue; }
+        if (ch == '{' && isdigit((unsigned char)p[1])) {   /* an interval {m}, {m,}, {m,n} */
+            int m = atoi(p + 1);
+            if (m == 0 && atom >= 0) cl = (size_t)atom;
+            END_RUN();
+            while (*p && *p != '}') p++;
+            if (*p) p++;
+            continue;
+        }
+        if (ch == '.' || ch == '^' || ch == '$' || (path && ch == '/')) { END_RUN(); p++; continue; }
+        /* a literal character, whole (a UTF-8 lead byte and its continuation bytes) */
+        size_t k = 1;
+        while (p[k] && ((unsigned char)p[k] & 0xc0) == 0x80) k++;
+        if (cl + k < sizeof cur) { atom = (long)cl; memcpy(cur + cl, p, k); cl += k; }
+        p += k;
+    }
+    END_RUN();
+#undef END_RUN
+    if (alt) bl = 0;
+    if (n) {
+        size_t k = bl < n - 1 ? bl : n - 1;
+        while (k > 0 && k < bl && ((unsigned char)best[k] & 0xc0) == 0x80) k--;   /* (not inside a character) */
+        memcpy(out, best, k);
+        out[k] = 0;
+    }
+    return utf8_chars(best, bl);
+}
+
+static int re_flags(int match_case) { return REG_EXTENDED | REG_NOSUB | (match_case ? 0 : REG_ICASE); }
+
+int lhcat_re_check(const char *re, int match_case, char *err, size_t n)
+{
+    regex_t r;
+    int rc = regcomp(&r, re ? re : "", re_flags(match_case));
+    if (rc) { if (err && n) regerror(rc, &r, err, n); return -1; }
+    regfree(&r);
+    return 0;
+}
+
+static void re_free(void *p) { regfree(p); free(p); }
+
+/* lhcat_re(RE, FLAGS, TEXT): 1 when TEXT matches; RE is compiled once a statement (sqlite's auxdata on a constant) */
+static void re_fn(sqlite3_context *cx, int argc, sqlite3_value **v)
+{
+    (void)argc;
+    regex_t *r = sqlite3_get_auxdata(cx, 0);
+    if (!r) {
+        const char *pat = (const char *)sqlite3_value_text(v[0]);
+        r = malloc(sizeof *r);
+        if (!r || !pat || regcomp(r, pat, sqlite3_value_int(v[1]))) {
+            free(r);
+            sqlite3_result_error(cx, "not a regular expression", -1);
+            return;
+        }
+        sqlite3_set_auxdata(cx, 0, r, re_free);
+        if (!(r = sqlite3_get_auxdata(cx, 0))) { sqlite3_result_error_nomem(cx); return; }
+    }
+    const char *t = (const char *)sqlite3_value_text(v[2]);
+    sqlite3_result_int(cx, t && regexec(r, t, 0, NULL, 0) == 0);
+}
+
+int lhcat__find_init(lhcat *c)
+{
+    return sqlite3_create_function(c->db, "lhcat_re", 3, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, re_fn, NULL, NULL) == SQLITE_OK
+        ? 0 : lhcat__dbfail(c, "lhcat_re");
 }
 
 /* a comma-separated list's items, trimmed, into out (at most max, each malloc'ed); the count */
@@ -189,8 +311,20 @@ int64_t lhcat_find(lhcat *c, const struct lhcat_query *f, lhcat_hit_fn fn, void 
        after. */
     int attr_cond = (f->tag && *f->tag) || (f->no_tag && *f->no_tag) || (f->desc && *f->desc) || (f->color && *f->color) ||
                     (f->text && *f->text);
+    /* the regular expressions: compiled once here to say what is wrong with one; their literal runs for the indexes */
+    char name_lit[1024] = "", path_lit[1024] = "";
+    const char *res[2] = { f->name_re, f->path_re };
+    for (int i = 0; i < 2; i++) {
+        char e[256];
+        if (res[i] && *res[i] && lhcat_re_check(res[i], f->re_case, e, sizeof e)) {
+            for (int k = 0; k < o.n; k++) free(o.s[k]);   /* (the subtree's paths) */
+            return lhcat__fail(c, "the regular expression %s: %s", res[i], e);
+        }
+    }
+    if (f->name_re && *f->name_re && lhcat_re_literal(f->name_re, 0, name_lit, sizeof name_lit) < 3) name_lit[0] = 0;
+    if (f->path_re && *f->path_re && lhcat_re_literal(f->path_re, 1, path_lit, sizeof path_lit) < 3) path_lit[0] = 0;
     int walk_order = inp && !attr_cond;
-    if (walk_order && f->name && strlen(f->name) >= 3) walk_order = 0;   /* the name index finds few */
+    if (walk_order && ((f->name && strlen(f->name) >= 3) || *name_lit || *path_lit)) walk_order = 0;   /* the name index finds few */
     if (walk_order && f->type && *f->type && !strchr(f->type, ',')) {   /* a rare type: from its index too (a walk of the subtree would find little) */
         size_t n = strlen(f->type);
         int group = n >= 2 && !strcmp(f->type + n - 2, "/*");
@@ -206,11 +340,30 @@ int64_t lhcat_find(lhcat *c, const struct lhcat_query *f, lhcat_hit_fn fn, void 
     /* a part of the name of 3 characters or more: the rows come from the trigram index's candidates (in rowid order,
        lazily: a limit stops it early) and the rows not in it yet, each checked by LIKE */
     char *name_match = f->name && *f->name ? trigram_match(f->name) : NULL;
+    if (*name_lit) {   /* a regular expression's literal run: its trigrams too */
+        char *m = trigram_match(name_lit);
+        if (m && name_match) {
+            char *both = malloc(strlen(name_match) + strlen(m) + 6);
+            if (both) sprintf(both, "%s AND %s", name_match, m);
+            free(name_match);
+            free(m);
+            name_match = both;
+        } else if (m) name_match = m;
+    }
     add(&q, "SELECT l.id, l.object_id, l.kind, l.coverage, l.size, l.usage_kib, l.mtime, l.type, p.taken_at, d.path, l.name");
     if (name_match) {
         add(&q, " FROM (SELECT rowid AS id FROM names WHERE names MATCH ? UNION ALL"
                 " SELECT id FROM locations WHERE id > (SELECT upto FROM names_upto)) m CROSS JOIN locations l ON l.id = m.id");
         bind(&q, keep(&o, name_match));
+        add(&q, inp ? " CROSS JOIN dirs d ON d.id = l.parent" : " LEFT JOIN dirs d ON d.id = l.parent");
+    } else if (*path_lit) {   /* a path's literal run: the names holding it, the rows under the directories whose path does */
+        add(&q, " FROM (SELECT rowid AS id FROM names WHERE names MATCH ? UNION"
+                " SELECT id FROM locations WHERE id > (SELECT upto FROM names_upto) UNION"
+                " SELECT id FROM locations WHERE parent IN (SELECT id FROM dirs WHERE path LIKE ? ESCAPE '\\') ORDER BY 1) m"
+                " CROSS JOIN locations l ON l.id = m.id");
+        char *m = trigram_match(path_lit);
+        bind(&q, keep(&o, m ? m : strdup("\"\"")));
+        bind(&q, keep(&o, like_part(path_lit)));
         add(&q, inp ? " CROSS JOIN dirs d ON d.id = l.parent" : " LEFT JOIN dirs d ON d.id = l.parent");
     } else if (walk_order) add(&q, " FROM dirs d CROSS JOIN locations l ON l.parent = d.id");
     else if (inp) add(&q, " FROM locations l CROSS JOIN dirs d ON d.id = l.parent");   /* l's own index first */
@@ -228,6 +381,25 @@ int64_t lhcat_find(lhcat *c, const struct lhcat_query *f, lhcat_hit_fn fn, void 
     if (f->name && *f->name) {   /* (a short part: every row looked at) */
         add(&q, " AND l.name LIKE ? ESCAPE '\\'");
         bind(&q, keep(&o, like_part(f->name)));
+    }
+    char flags[16];
+    snprintf(flags, sizeof flags, "%d", re_flags(f->re_case));
+    if (f->name_re && *f->name_re) {   /* (without a literal run: every row matched) */
+        add(&q, " AND lhcat_re(?, ?, l.name)");
+        bind(&q, f->name_re);
+        bind(&q, flags);
+    }
+    if (f->path_re && *f->path_re) {
+        if (*path_lit && name_match) {   /* (a name's run in the FROM) the path's is in the name or a directory's path */
+            char *m = trigram_match(path_lit);
+            add(&q, " AND (l.id IN (SELECT rowid FROM names WHERE names MATCH ?) OR l.id > (SELECT upto FROM names_upto)"
+                    " OR l.parent IN (SELECT id FROM dirs WHERE path LIKE ? ESCAPE '\\'))");
+            bind(&q, keep(&o, m ? m : strdup("\"\"")));
+            bind(&q, keep(&o, like_part(path_lit)));
+        }
+        add(&q, " AND lhcat_re(?, ?, CASE WHEN d.path IS NULL OR d.path = '' THEN l.name ELSE d.path || '/' || l.name END)");
+        bind(&q, f->path_re);
+        bind(&q, flags);
     }
     if (f->no_tag && *f->no_tag) {
         add(&q, " AND l.object_id NOT IN (SELECT object_id FROM tags WHERE tag = ?)");
@@ -258,7 +430,7 @@ int64_t lhcat_find(lhcat *c, const struct lhcat_query *f, lhcat_hit_fn fn, void 
     }
     facts(&q, &o, f, NULL, walk_order);
     /* (from the name index the rows come in catalogue order already: the index's in rowid order, then those past it) */
-    add(&q, inp ? " ORDER BY d.path, l.name" : name_match ? "" : " ORDER BY l.id");
+    add(&q, inp ? " ORDER BY d.path, l.name" : name_match || *path_lit ? "" : " ORDER BY l.id");
     if (f->limit > 0) {
         char lim[32];
         snprintf(lim, sizeof lim, " LIMIT %d", f->limit);

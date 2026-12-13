@@ -109,6 +109,17 @@ eq "--name none" "0" "$($B find t --name zzzq --quiet | wc -l | tr -d ' ')"
 sql_script "$T/state/lhde/catalogue/t.db" "UPDATE names_upto SET upto = (SELECT min(id) FROM locations WHERE name = 'note13.txt') - 1"
 eq "--name past the index" "docs/note13.txt" "$($B find t --name note13 --limit 1 --quiet)"
 eq "find --name brings the index up" "$(db "SELECT max(id) FROM locations")" "$(db "SELECT upto FROM names_upto")"
+# regular expressions: over the name (case ignored unless --case) and over the path in the root; a literal run through the
+# name index, none (a scan) gives the same; a bad one is an error
+eq "--name-re" "docs/note13.txt" "$($B find t --name-re '^NOTE1[3]\.txt$' --quiet)"
+eq "--name-re --case" "" "$($B find t --name-re '^NOTE13' --case --quiet)"
+eq "--name-re without a literal part" "$($B find t --name 13 --files --quiet | sort)" "$($B find t --name-re '[1][3]' --files --quiet | sort)"
+eq "--name-re past the index" "docs/note13.txt" \
+   "$(sql_script "$T/state/lhde/catalogue/t.db" "UPDATE names_upto SET upto = 0" && $B find t --name-re 'te13\.' --quiet)"
+eq "--path-re" "$($B find t --in docs/sub --files --quiet | sort)" "$($B find t --path-re '^docs/sub/[^/]+$' --files --quiet | sort)"
+eq "--path-re a directory's literal" "20" "$($B find t --path-re 'cs/su.*\.txt$' --quiet | wc -l | tr -d ' ')"
+err=$($B find t --name-re 'note(' 2>&1 > /dev/null)
+has "--name-re not a regular expression" "regular expression note(" "$err"
 eq "--tag a,b: both" "$($B find t --tag work --quiet | sort)" "$($B find t --tag 'work, WORK' --quiet | sort)"
 eq "--type a,b: either" "$(($($B find t --type 'text/*' --quiet | wc -l) + $($B find t --type inode/directory --quiet | wc -l)))" "$($B find t --type 'text/*,inode/directory' --quiet | wc -l | tr -d ' ')"
 err=$($B find t --tag work 2>&1 > /dev/null)

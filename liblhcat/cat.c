@@ -347,6 +347,7 @@ static lhcat *open_db(const char *name, int create, char *err, size_t errn)
     }
     c->rootlen = strlen(c->root);
     c->root_id = lhcat__child(c, 0, "", 0);
+    lhcat__find_init(c);   /* lhcat_re() for the regular expressions (find.c) */
     return c;
 }
 

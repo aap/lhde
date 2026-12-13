@@ -251,8 +251,83 @@ static void performance(long lines)
         CHECK(t < 0.1);
     }
     qq.name = NULL;
+    /* regular expressions: through the name index when they have a literal run, else a scan; each against the same
+       expression with "|^$" added, which has no literal run (a top-level '|') and so is matched on every row */
+    struct { const char *name_re, *path_re; int match_case, limit; int64_t want; int indexed; } res[] = {
+        { "^img_0123[0-9]\\.txt$", NULL, 0, 0, -1, 1 },
+        { "img_0123[0-9]\\.TXT$", NULL, 1, 0, 0, 1 },               /* case matched: the names have .txt */
+        { "^[0-9]{4}$", NULL, 0, 0, 35, 0 },                         /* the years, no literal part */
+        { "^IMG_0000[0-4]", NULL, 0, 100, 100, 1 },
+        { NULL, "^photos/1999/album-[0-9]*9/IMG_0001[0-9]\\.jpg$", 0, 0, -1, 1 },
+        { NULL, "/album-1[0-9]$", 0, 0, -1, 1 },                     /* directories: the literal is in a name */
+    };
+    for (size_t i = 0; i < sizeof res / sizeof res[0]; i++) {
+        struct lhcat_query rq = { 0 };
+        rq.name_re = res[i].name_re;
+        rq.path_re = res[i].path_re;
+        rq.re_case = res[i].match_case;
+        rq.limit = res[i].limit;
+        hits = 0;
+        t0 = now();
+        n = lhcat_find(c, &rq, hit_count, &hits, NULL, NULL);
+        t = now() - t0;
+        char scan[256];
+        snprintf(scan, sizeof scan, "(%s)|^$", res[i].name_re ? res[i].name_re : res[i].path_re);
+        if (res[i].name_re) rq.name_re = scan; else rq.path_re = scan;
+        double t1 = now();
+        int64_t all = lhcat_find(c, &rq, NULL, NULL, NULL, NULL);
+        t1 = now() - t1;
+        printf("perf: find --%s %s%s%s: %lld found, %.1f ms; as a scan %lld, %.1f ms\n", res[i].name_re ? "name-re" : "path-re",
+               res[i].name_re ? res[i].name_re : res[i].path_re, res[i].match_case ? " --case" : "",
+               rq.limit ? " --limit 100" : "", (long long)n, t * 1000, (long long)all, t1 * 1000);
+        CHECK(n == hits && n == all);
+        if (res[i].want >= 0) CHECK(n == res[i].want);
+        else CHECK(n > 0);
+        /* (a path's literal in a directory's name takes in everything under it: a tenth of the tree for "album-1") */
+        if (res[i].indexed) CHECK(res[i].name_re ? t < 0.1 : t < t1 / 4);
+    }
+    struct lhcat_query bad = { 0 };
+    bad.name_re = "img(";
+    CHECK(lhcat_find(c, &bad, NULL, NULL, NULL, NULL) == -1 && strstr(lhcat_error(c), "regular expression img("));
     lhcat_close(c);
     unlink(listing);
+}
+
+/* the literal runs of regular expressions, as lhcat_find looks them up in the name index */
+static void re_literals(void)
+{
+    struct { const char *re; int path; const char *want; } t[] = {
+        { "photo.*\\.jpe?g$", 0, "photo" },
+        { "^[0-9]{8}_", 0, "_" },
+        { "ab+c", 0, "ab" },
+        { "xyzabc*", 0, "xyzab" },
+        { "x{0,1}yz", 0, "yz" },
+        { "qq{2}r", 0, "qq" },
+        { "foo|barbaz", 0, "" },
+        { "(foo|bar)bazqux", 0, "bazqux" },
+        { "(a(b)c)?de", 0, "de" },
+        { "a\\.b\\(c", 0, "a.b(c" },
+        { "[abc]def", 0, "def" },
+        { "[]x]yzw", 0, "yzw" },
+        { "[[:digit:]]abcd[^]]", 0, "abcd" },
+        { "\\wabc\\1", 0, "abc" },
+        { "photos/2019/IMG", 1, "photos" },
+        { "photos/2019/IMG", 0, "photos/2019/IMG" },
+        { "gr\xc3\xb6\xc3\x9f" "e", 0, "gr\xc3\xb6\xc3\x9f" "e" },
+        { "\xc3\xa9*abc", 0, "abc" },
+        { "", 0, "" },
+    };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        char out[256];
+        lhcat_re_literal(t[i].re, t[i].path, out, sizeof out);
+        EQ(out, t[i].want);
+    }
+    char out[4];
+    CHECK(lhcat_re_literal("gr\xc3\xb6\xc3\x9f" "e", 0, out, sizeof out) == 5 && !strcmp(out, "gr"));   /* cut, not in a character */
+    CHECK(lhcat_re_literal("abcdef", 0, out, sizeof out) == 6 && !strcmp(out, "abc"));
+    char err[128];
+    CHECK(lhcat_re_check("^[0-9]{8}_", 0, err, sizeof err) == 0);
+    CHECK(lhcat_re_check("a(b", 0, err, sizeof err) == -1 && *err);
 }
 
 /* exclude globs: anchored at the root, '*' within a name, "**" whole names, a trailing '/' directories only */
@@ -289,6 +364,7 @@ int main(int argc, char **argv)
 {
     normalize();
     excludes();
+    re_literals();
     pictures();
     sha();
     performance(argc > 1 ? atol(argv[1]) : 2000000);

@@ -174,7 +174,8 @@ another machine: it is filled by import-du only; `add-root NAME REALPATH` later 
     lhde-cat index NAME [SUBPATH] [--exclude GLOB]... [--cross-fs] [--time MIN] [--dry-run] [--budget MB] [--thumbs 128|256] ...
     lhde-cat roots | rename-root OLD NEW | machines [--probe]
     lhde-cat find NAME [--tag T] [--no-tag T [--include-unknown]] [--desc TEXT] [--text WORDS] [--name PART] [--type image/*]
-                       [--since DATE] [--until DATE] [--color C] [--in SUBPATH] [--files|--dirs] [--limit N] [--json]
+                       [--name-re RE] [--path-re RE] [--case] [--since DATE] [--until DATE] [--color C] [--in SUBPATH]
+                       [--files|--dirs] [--limit N] [--json]
     lhde-cat stats NAME
     lhde-cat show PATH
     lhde-cat set PATH ATTR VALUE | unset PATH ATTR    [--write|--defer] [--op-id ID] [--base-rev N]
@@ -190,7 +191,9 @@ attributes. With `--in` they come directory by directory in path order, each dir
 attribute condition (or with a rare type) by walking the subtree's range of `dirs`, so `--limit` stops at once, with one
 from that condition's index and sorted after. A type group (`image/*`) is answered from `locations_group` (the type up to
 its '/', with the rowid) in catalogue order, so `--limit` stops early there too. `--tag` is a whole tag (case-blind; several separated by commas must each hold), `--desc` a part of the description,
-`--name` a part of the name (ASCII case-blind; see "The name index"), `--text` words that must each be in
+`--name` a part of the name (ASCII case-blind; see "The name index"), `--name-re` a POSIX extended regular expression
+the name matches (`regcomp` with `REG_EXTENDED`, case ignored unless `--case`; anywhere in the name unless anchored with
+`^` and `$`), `--path-re` one the path relative to the root matches (`photos/2019/a.jpg`; see "Regular expressions"), `--text` words that must each be in
 the description, comment or tags (a word's prefix) or in the name (a part of it), `--type` a type or a group (`image/*`; several separated by commas: any of them),
 `--since` and `--until` dates `YYYY`, `YYYY-MM` or `YYYY-MM-DD` over the date taken, else the mtime (`--until 2019-06` takes
 in the whole of June). ATTR is a short name (`desc`, `tags`, `comment`, `color`, `run`, `author`, `source`, `build`, `notes`,
@@ -203,7 +206,7 @@ in the whole of June). ATTR is a short name (`desc`, `tags`, `comment`, `color`,
 is kept: 70 MB over vishnu's 2.5 M names), rowid the location; `names_upto` holds the last location id in it. A
 location's name never changes (another path is another row), so the index is only appended to:
 `lhcat_names_update` adds the rows past `names_upto`, 50,000 a transaction. `import-du` and `index` call it at their end
-(2 M names in 2.5 s), `touch` does not, `find --name` does first, and luxfind's worker does when it opens a catalogue. A
+(2 M names in 2.5 s), `touch` does not, `find --name` (and `--name-re`, `--path-re`) does first, and luxfind's worker does when it opens a catalogue. A
 part of three characters or more is looked up as its trigrams (at every third character and the last: "readme" is
 `"rea" AND "dme"`), and the candidates, with every row past `names_upto`, are checked by `LIKE`; the rows come in
 catalogue order from the index itself, so a limit stops early. A shorter part is a `LIKE` over every row, which a limit
@@ -211,6 +214,20 @@ also stops early for a common one. Measured on a copy of vishnu (2,517,737 locat
 as a `LIKE` scan of every name, whatever the limit; from the index `readme` takes 5 ms for the first 2,000 of 5,994
 (17 ms for all), `png` 2.3 ms for the first 2,000 of 185,959 (128 ms for all), `qzx` 0.2 ms; a one-letter `a` 1.7 ms
 for the first 2,000 (1 s for all 1.2 M), `ab` 26 ms (560 ms for all 48,743); `--tag research` (1,566) 5 ms.
+
+### Regular expressions
+
+`--name-re` and `--path-re` (`lhcat_query.name_re`, `path_re`, `re_case`) are matched by the SQL function `lhcat_re(RE,
+FLAGS, TEXT)` that every connection liblhcat opens has (`regexec`, the expression compiled once a statement). Before that
+the expression's longest literal run is taken out of it (`lhcat_re_literal`: the characters every match holds as they
+are, so `photo.*\.jpe?g$` has `photo`, `^[0-9]{8}_` only `_`; an escaped punctuation character is literal, `.`, `^`,
+`$`, a bracket expression, a group, `\w` or a back-reference end a run, `*`, `?` and an interval from 0 take the
+character before them out of it, a `|` outside every group leaves nothing). A run of three characters or more narrows
+the rows as `--name` does: for `--name-re` its trigrams in the name index (with the rows past `names_upto`), in catalogue
+order, so a limit stops early; for `--path-re`, where a `/` ends a run too, the names holding it and the rows under every
+directory whose path holds it (the `dirs` path, ancestors included), gathered and sorted first. Without such a run every
+row is matched, in catalogue order (a limit stops that early too). The trigram index and `LIKE` ignore case, so they
+narrow `--case` expressions as well; the expression has the last word.
 
 ## Machines
 

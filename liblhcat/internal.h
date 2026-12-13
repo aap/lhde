@@ -47,6 +47,8 @@ int64_t lhcat__child(lhcat *c, int64_t parent, const char *name, size_t len);
 /* the path cache forgets id (a row moved or went) / everything */
 void lhcat__forget(lhcat *c, int64_t id);
 void lhcat__forget_all(lhcat *c);
+/* the SQL functions the queries use (find.c: lhcat_re(RE, FLAGS, TEXT)) on a new connection */
+int lhcat__find_init(lhcat *c);
 
 /* the directory path of the location id (parent, name) recorded in dirs (is_dir), or its row dropped; -1 on an error.
    Every writer of a location's kind calls it when the kind becomes or stops being 'd' */

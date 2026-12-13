@@ -234,6 +234,12 @@ struct lhcat_query {
                                            characters or more (lhcat_names_update), else row by row */
     volatile int *stop;                 /* when set and non-zero, the query stops at the next row (another thread) */
     int with_attrs;                     /* each hit carries its desired attributes and what is pending */
+    const char *name_re;                /* a POSIX extended regular expression the name must match (anywhere in it unless
+                                           anchored); its longest literal run of 3 characters or more is looked up in the
+                                           name index first (lhcat_re_literal), else every row is matched */
+    const char *path_re;                /* the same over the path relative to the root ("a/b.jpg"); its literal run
+                                           (without '/') is looked for in the names and the directories' paths */
+    int re_case;                        /* name_re and path_re match case (by default case is ignored: REG_ICASE) */
 };
 struct lhcat_hit {
     int64_t id, object;
@@ -251,6 +257,16 @@ typedef void (*lhcat_hit_fn)(void *ctx, const struct lhcat_hit *h);
 /* the present locations matching every condition, in the order they were catalogued; the count (-1 on an error).
    *covered (when not null): of the locations the query's other conditions allow, how many had their attributes read */
 int64_t lhcat_find(lhcat *c, const struct lhcat_query *q, lhcat_hit_fn fn, void *ctx, int64_t *scope, int64_t *covered);
+/* The longest run of characters every match of the POSIX extended regular expression re holds as they are (path: a '/'
+   ends a run too), into out (NUL-terminated, cut at n - 1 bytes): what lhcat_find looks up in the name index. Its length
+   in characters (UTF-8: a lead byte and its continuation bytes), 0 when there is none (a top-level '|' has none: either
+   side may match). An escaped punctuation character is literal; '.', '^', '$', a bracket expression, a group and an
+   escaped letter or digit (\w, a back-reference) end a run; '*', '?' and an interval from 0 take the character before
+   them out of it, '+' and an interval from 1 or more end it after that character. */
+int lhcat_re_literal(const char *re, int path, char *out, size_t n);
+/* re compiled as lhcat_find compiles it (REG_EXTENDED, REG_ICASE unless match_case): 0, or -1 with regerror's text in
+   err */
+int lhcat_re_check(const char *re, int match_case, char *err, size_t n);
 /* The name index brought up to date: the names of the locations catalogued since it was last brought up to date
    (at most max, 0: all), in transactions of 50,000; the count added, -1 on an error. *left (when not null) what is still
    not in it. A query reads the rows not in it one by one, so a name query is right either way, only slower. index and
