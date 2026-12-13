@@ -227,7 +227,12 @@ the rows as `--name` does: for `--name-re` its trigrams in the name index (with 
 order, so a limit stops early; for `--path-re`, where a `/` ends a run too, the names holding it and the rows under every
 directory whose path holds it (the `dirs` path, ancestors included), gathered and sorted first. Without such a run every
 row is matched, in catalogue order (a limit stops that early too). The trigram index and `LIKE` ignore case, so they
-narrow `--case` expressions as well; the expression has the last word.
+narrow `--case` expressions as well; the expression has the last word. Measured on a copy of vishnu (2,517,788
+locations): `photo.*\.jpe?g$` (7 found) 1.5 ms from the index; `^[0-9]{8}_` (no literal part, 6 found) 330 ms, every
+name matched; `\.png$` 2.4 ms for the first 2,000 of 184,470 (126 ms for all); `^[a-z]{3}$` 20 ms for the first 2,000,
+430 ms for all 24,867; `--path-re '^src/.*\.c$'` 830 ms for the first 2,000 of 39,844 (865 ms for all: every row under a
+directory with `src` in its path is gathered and sorted first), `--path-re 'longhorn/.*\.png$'` 307 ms for the first
+2,000 of 20,067 (617 ms for all).
 
 ## Machines
 
@@ -253,9 +258,10 @@ files or folders (4051's band) starts luxfind on the folder shown.
 
 ## luxfind, the query window
 
-`luxfind [--root NAME] [--name PART] [--tag TAGS] [--type TYPE] [DIR]` (apps/luxfind; docs/USAGE.md "luxfind") asks every
+`luxfind [--root NAME] [--name PART | --regex RE [--case]] [--tag TAGS] [--type TYPE] [DIR]` (apps/luxfind; docs/USAGE.md "luxfind") asks every
 catalogue at once, or one root, or a folder under one (DIR, or Look in's Browse...). Its pane: a part of the name (searched
-as typed, 250 ms after the last key), Tags (every one must hold; applied when chosen from its list or ended with Enter),
+as typed, 250 ms after the last key; with Regular expression checked a regular expression over the name, `name_re`,
+with Match case `re_case`; its drop-down the last ten queries, luxfind.ini in the state directory), Tags (every one must hold; applied when chosen from its list or ended with Enter),
 Type (all, Folders, Pictures `image/*`, Music `audio/*`, Video `video/*`, Documents: text and the office and PDF types; or a
 type or group typed), Look in. An empty query lists everything. The results come from a worker thread (model.h `Search`:
 `lhcat_find` with `stop`, `with_attrs`, one root after the other) 2,000 rows at a time, the next page when the list is
