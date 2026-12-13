@@ -141,6 +141,8 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
 - 2026-11-17 lhde-firefox, ff4 look: the address squares its right corners for reload by DOM adjacency
   (#urlbar-container:has(+ #stop-reload-button)); with another item between them in the layout, reload still follows the
   address by flex order but the corners stay round.
+- 2026-12-13 mupf.ini starts with its header sentence without a comment mark (mupf.cpp passes lhde_ini_header text without
+  "; "), a line that is neither a key nor a section.
 
 ## Catalogue
 - 2026-11-16 luxfind: the Properties sheet on a root that cannot be reached is refused (its General page stats the file); the
@@ -150,6 +152,9 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
 - 2026-11-16 luxfind: Win+F (luxwm's exec) looks in every root, not in the active Explorer's folder; that needs the folder from
   the active window (a property flxp would publish).
 - 2026-11-15 lhde-cat: relations cannot be confirmed from the command line; resolve applies every conflicting op, not the winner only.
+- 2026-12-13 lhde-cat find --path-re: a literal run found in a directory's path takes in every row under it, gathered and sorted
+  before the first row comes (`^src/.*\.c$` 830 ms for the first page on vishnu); walking the matching directories' subtrees
+  would let a limit stop early.
 
 ## FreeBSD
 - 2026-11-14 The battery is the sysctls' sum: no model, capacity or per-battery rows in the power flyout (ACPIIO_BATT_GET_BIX /
