@@ -448,6 +448,23 @@ eq "prune: dirs" "0" "$(dirs_bad pr)"
 has "prune --vacuum" "vacuumed" "$($B prune pr --vacuum)"
 after=$(wc -c < "$T/state/lhde/catalogue/pr.db")
 [ "$after" -lt $((before / 4)) ] && ok || no "prune --vacuum: the file shrinks ($before to $after bytes)"
+# the repair of a catalogue an older import-du broke with a listing made without -x (a mount point's line first, its tree
+# placed one level up): exclude the mount point, import a du -ax listing, prune; the same rows and stats as a clean import
+printf '4\t./src/a.c\n8\t./src\n4\t./docs/r.txt\n8\t./docs\n' > "$T/home-x.txt"
+{ printf '900\t./stash\n4\t./stash/src/b.c\n4\t./stash/src/x/c.c\n8\t./stash/src/x\n20\t./stash/src\n4\t./stash/os.iso\n'
+  cat "$T/home-x.txt"; printf '920\t.\n'; } > "$T/full.txt"
+{ printf '1\t./stash\n'; cat "$T/home-x.txt"; printf '17\t.\n'; } > "$T/x.txt"
+$B add-root broken /nonexistent/broken --offline > /dev/null && $B import-du broken "$T/full.txt" --quiet > /dev/null
+sql_script "$T/state/lhde/catalogue/broken.db" "UPDATE locations SET kind = 'f', type = NULL WHERE name = 'stash';
+    DELETE FROM dirs WHERE path = 'stash'; UPDATE dirs SET path = substr(path, 7) WHERE path LIKE 'stash/%'"
+$B excludes broken +stash/ > /dev/null
+$B import-du broken - < "$T/x.txt" > /dev/null
+$B prune broken --vacuum > /dev/null
+$B add-root clean /nonexistent/clean --offline --exclude stash/ > /dev/null && $B import-du clean "$T/x.txt" --quiet > /dev/null
+eq "repaired: find as a clean import" "$($B find clean --quiet | tr '\n' ' ')" "$($B find broken --quiet | tr '\n' ' ')"
+eq "repaired: stats as a clean import" "$($B stats clean | grep -v '^root\|^database')" "$($B stats broken | grep -v '^root\|^database')"
+eq "repaired: --in src" "src/a.c" "$($B find broken --in src --quiet)"
+eq "repaired: dirs" "0" "$(dirs_bad broken)"
 # an index's gone files: their attributes, tags and text go, an edit not written keeps its file (and the directory above
 # it), the journal keeps every operation and the objects it names; --gone-before leaves the recent ones
 P=$T/prunes
