@@ -219,10 +219,14 @@ int lhcat__dir_set(lhcat *c, int64_t id, int64_t parent, const char *name, size_
         sqlite3_reset(c->st_dir_del);
         return ok ? 0 : lhcat__dbfail(c, "dirs");
     }
-    /* the parent's path and the name ("" the root's own); a parent without a path (not a directory) gives the name */
+    /* the parent's path and the name ("" the root's own); a parent without a path in dirs (not a directory) has its path
+       made from the chain of its parents' names, so a path is never shortened */
     if (!c->st_dir_add && !(c->st_dir_add = lhcat__prepare(c,
             "INSERT OR REPLACE INTO dirs(id, path) VALUES(?1, CASE WHEN ?2 = 0 THEN '' ELSE coalesce((SELECT"
-            " CASE WHEN path = '' THEN ?3 ELSE path || '/' || ?3 END FROM dirs WHERE id = ?2), ?3) END)")))
+            " CASE WHEN path = '' THEN ?3 ELSE path || '/' || ?3 END FROM dirs WHERE id = ?2),"
+            " (WITH RECURSIVE up(id, p) AS (SELECT parent, name || '/' || ?3 FROM locations WHERE id = ?2 UNION ALL"
+            "  SELECT l.parent, CASE WHEN l.name = '' THEN up.p ELSE l.name || '/' || up.p END FROM up"
+            "  CROSS JOIN locations l ON l.id = up.id) SELECT p FROM up WHERE id = 0)) END)")))
         return -1;
     sqlite3_reset(c->st_dir_add);
     sqlite3_bind_int64(c->st_dir_add, 1, id);

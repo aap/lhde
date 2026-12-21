@@ -116,7 +116,8 @@ typedef void (*lhcat_progress_fn)(void *ctx, const struct lhcat_progress *p);
 
 /* A du-style listing ("SIZE<TAB>./PATH" a line, du -a's output; SIZE in units of block bytes, du's 1024 by default) into
    the catalogue as observations "listed": usage_kib (disk usage, not the file's length; a directory's line is its total,
-   kept on its row but never summed), the type by name; directories are the parents of other lines. A listed-only location
+   kept on its row but never summed), the type by name; directories are the parents of other lines, in whatever order the
+   lines come (a location listed as a file becomes a directory when a line under it comes). A listed-only location
    the listing no longer has is marked gone. One transaction per 10000 lines: what is in so far can be queried at once. */
 int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, lhcat_progress_fn fn, void *ctx, struct lhcat_progress *out);
 

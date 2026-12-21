@@ -994,7 +994,7 @@ int lhcat_hash(lhcat *c, const char *rel)
 struct du {
     lhcat *c;
     struct strmap dirs;                 /* directory path -> location */
-    sqlite3_stmt *obj, *loc, *upd;
+    sqlite3_stmt *obj, *loc, *upd, *todir, *subdirs;
     int64_t now;
     struct lhcat_progress p;
 };
@@ -1032,6 +1032,24 @@ static int64_t du_row(struct du *d, int64_t parent, const char *name, size_t len
         if (type) sqlite3_bind_text(u, 4, type, -1, SQLITE_STATIC); else sqlite3_bind_null(u, 4);
         sqlite3_step(u);
         sqlite3_reset(u);
+        if (kind == 'd') {
+            /* a parent of other lines that is not a directory yet (its own line came first and made it a file, or an
+               older listing or a walk said otherwise): a directory from now on, its usage kept, its path in dirs and the
+               paths of the directories already under it made again from it */
+            sqlite3_reset(d->todir);
+            sqlite3_bind_int64(d->todir, 1, id);
+            if (sqlite3_step(d->todir) != SQLITE_DONE) { sqlite3_reset(d->todir); lhcat__dbfail(d->c, "import"); return 0; }
+            sqlite3_reset(d->todir);
+            if (sqlite3_changes(d->c->db)) {
+                if (lhcat__dir_set(d->c, id, parent, name, len, 1)) return 0;
+                sqlite3_reset(d->subdirs);
+                sqlite3_bind_int64(d->subdirs, 1, id);
+                int ok = sqlite3_step(d->subdirs) == SQLITE_DONE;
+                sqlite3_reset(d->subdirs);
+                if (!ok) { lhcat__dbfail(d->c, "import"); return 0; }
+                lhcat__forget_all(d->c);
+            }
+        }
     }
     d->p.rows++;
     return id;
@@ -1068,11 +1086,16 @@ int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, lhcat_progress_fn fn, vo
                               " type = CASE WHEN coverage & 2 OR kind = 'd' THEN type ELSE ?4 END,"
                               " observed_at = CASE WHEN coverage & 2 THEN observed_at ELSE ?3 END,"
                               " state = CASE WHEN coverage & 2 THEN state ELSE 'present' END WHERE id = ?1");
+    d.todir = lhcat__prepare(c, "UPDATE locations SET kind = 'd', type = 'inode/directory', coverage = coverage | 4"
+                                " WHERE id = ?1 AND kind != 'd'");
+    d.subdirs = lhcat__prepare(c, "WITH RECURSIVE t(id, path) AS (SELECT id, path FROM dirs WHERE id = ?1 UNION ALL"
+                                  " SELECT l.id, t.path || '/' || l.name FROM t CROSS JOIN locations l ON l.parent = t.id"
+                                  " WHERE l.kind = 'd') INSERT OR REPLACE INTO dirs(id, path) SELECT id, path FROM t WHERE id != ?1");
     int rc = -1;
     char *line = NULL;
     size_t cap = 0;
     ssize_t len;
-    if (!d.obj || !d.loc || !d.upd || lhcat__exec(c, "CREATE TEMP TABLE IF NOT EXISTS lhcat_gone(id INTEGER PRIMARY KEY)"))
+    if (!d.obj || !d.loc || !d.upd || !d.todir || !d.subdirs || lhcat__exec(c, "CREATE TEMP TABLE IF NOT EXISTS lhcat_gone(id INTEGER PRIMARY KEY)"))
         goto out;
     /* the listing's bulk: a bigger page cache, no sync per transaction */
     lhcat__exec(c, "PRAGMA cache_size = -262144; PRAGMA synchronous = OFF");
@@ -1142,6 +1165,8 @@ out:
     sqlite3_finalize(d.obj);
     sqlite3_finalize(d.loc);
     sqlite3_finalize(d.upd);
+    sqlite3_finalize(d.todir);
+    sqlite3_finalize(d.subdirs);
     map_free(&d.dirs);
     if (out) *out = d.p;
     return rc;

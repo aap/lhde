@@ -122,7 +122,10 @@ All three are incremental and can run again at any time.
 1. **`lhde-cat import-du NAME FILE`** reads a `du -a` listing (`SIZE<TAB>./PATH` a line, SIZE in `--block` bytes, du's
    1024 by default; `-` for stdin): every line a location observed as "listed", with its disk usage in `usage_kib` and its
    type by name, directories made as the parents of other lines. A directory's own line is its total: it is kept on the
-   directory's location and never summed; the root's (the `.` line) is the root's total. A location an index has stat'ed
+   directory's location and never summed; the root's (the `.` line) is the root's total. The order of the lines does not
+   matter: a line before its directory's contents (as FreeBSD's `du` prints a mount point, or any listing put together
+   by hand) makes a file at first, which becomes a directory, its usage kept, when a line under it comes; every line is
+   placed by its whole path. An empty directory's line has no lines under it and is recorded as a file. A location an index has stat'ed
    keeps its facts; a listed-only location the listing no longer has is marked gone. Paths are kept as the bytes they are.
    It commits every 10,000 lines, so `find` works on what is in while it runs.
 2. **`lhde-cat index NAME [SUBPATH]`** walks the root, one entry at a time, on its own file system and outside the excluded

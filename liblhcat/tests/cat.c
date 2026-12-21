@@ -1,6 +1,6 @@
 /* liblhcat's own checks (make check-liblhcat, run by tests/catalogue.sh): value normalization as flxp stores values,
-   the picture readers on built headers, sha256, and the performance of a large du listing: import of N generated lines
-   (2,000,000 by default; argv[1]) under 30 s, a tag query on it under 50 ms. $XDG_STATE_HOME is the caller's scratch. */
+   the picture readers on built headers, sha256, import-du in any order of a listing's lines, and the performance of a
+   large du listing: import of N generated lines (2,000,000 by default; argv[1]) under 30 s, a tag query on it under 50 ms. $XDG_STATE_HOME is the caller's scratch. */
 #define _GNU_SOURCE
 #include "lhcat.h"
 #include <sqlite3.h>
@@ -360,10 +360,75 @@ static void excludes(void)
 #undef M
 }
 
+/* import-du whatever the order of a listing's lines: a directory's own line before its contents, between them, the root's
+   line first; each must give the rows of the usual order (contents first), the same dirs paths, and --in must work */
+struct rows { char buf[4096]; size_t n; };
+static void row_add(void *ctx, const struct lhcat_hit *h)
+{
+    struct rows *r = ctx;
+    r->n += (size_t)snprintf(r->buf + r->n, sizeof r->buf - r->n, "%s %c %lld|", h->path, h->kind, (long long)h->usage_kib);
+}
+static int line_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static void rows_sorted(struct rows *r)   /* the rows by path (catalogue order is the order they came in) */
+{
+    char *v[64], copy[4096];
+    int n = 0;
+    snprintf(copy, sizeof copy, "%s", r->buf);
+    for (char *p = strtok(copy, "|"); p && n < 64; p = strtok(NULL, "|")) v[n++] = p;
+    qsort(v, (size_t)n, sizeof *v, line_cmp);
+    r->n = 0;
+    r->buf[0] = 0;
+    for (int i = 0; i < n; i++) r->n += (size_t)snprintf(r->buf + r->n, sizeof r->buf - r->n, "%s|", v[i]);
+}
+static void du_order(void)
+{
+    const char *st = getenv("XDG_STATE_HOME");
+    if (!st) return;
+    static const char *const listings[] = {
+        "4\t./s/a/x\n8\t./s/a\n2\t./s/b\n12\t./s\n16\t.\n",        /* du's order: contents first */
+        "12\t./s\n4\t./s/a/x\n8\t./s/a\n2\t./s/b\n16\t.\n",        /* a directory's line first */
+        "4\t./s/a/x\n12\t./s\n2\t./s/b\n8\t./s/a\n16\t.\n",        /* between its contents */
+        "16\t.\n12\t./s\n8\t./s/a\n4\t./s/a/x\n2\t./s/b\n",        /* the root's line first, every parent first */
+    };
+    for (size_t i = 0; i < sizeof listings / sizeof listings[0]; i++) {
+        char root[4096], name[32], err[1024];
+        snprintf(name, sizeof name, "order%zu", i);
+        snprintf(root, sizeof root, "%s/%s", st, name);
+        mkdir(root, 0755);
+        CHECK(lhcat_add_root(name, root, NULL, 0, err, sizeof err) == 0);
+        lhcat *c = lhcat_open(name, err, sizeof err);
+        CHECK(c != NULL);
+        if (!c) continue;
+        FILE *in = fmemopen((void *)listings[i], strlen(listings[i]), "r");
+        CHECK(lhcat_import_du(c, in, 1024, NULL, NULL, NULL) == 0);
+        fclose(in);
+        struct lhcat_query q = { 0 };
+        struct rows r = { .n = 0 };
+        r.buf[0] = 0;
+        lhcat_find(c, &q, row_add, &r, NULL, NULL);
+        rows_sorted(&r);
+        EQ(r.buf, "s d 12|s/a d 8|s/a/x f 4|s/b f 2|");
+        q.in = "s";
+        r.n = 0;
+        r.buf[0] = 0;
+        CHECK(lhcat_find(c, &q, row_add, &r, NULL, NULL) == 3);
+        EQ(r.buf, "s/a d 8|s/b f 2|s/a/x f 4|");   /* directory by directory */
+        sqlite3_stmt *p;
+        sqlite3_prepare_v2(lhcat_db(c), "SELECT group_concat(path, ' ') FROM (SELECT path FROM dirs ORDER BY path)"
+                                        " UNION ALL SELECT usage_kib FROM locations WHERE parent = 0", -1, &p, NULL);
+        CHECK(sqlite3_step(p) == SQLITE_ROW);
+        EQ((const char *)sqlite3_column_text(p, 0), " s s/a");
+        CHECK(sqlite3_step(p) == SQLITE_ROW && sqlite3_column_int64(p, 0) == 16);
+        sqlite3_finalize(p);
+        lhcat_close(c);
+    }
+}
+
 int main(int argc, char **argv)
 {
     normalize();
     excludes();
+    du_order();
     re_literals();
     pictures();
     sha();

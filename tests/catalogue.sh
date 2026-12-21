@@ -360,6 +360,31 @@ eq "migrated: dirs filled" "0" "$(dirs_bad t)"
 eq "migrated: version" "5" "$(db "SELECT max(version) FROM migrations")"
 eq "migrated: the group index" "1" "$(db "SELECT count(*) FROM sqlite_schema WHERE name = 'locations_group'")"
 eq "migrated: the name index empty" "0|1" "$(db "SELECT upto FROM names_upto")|$(db "SELECT count(*) FROM sqlite_schema WHERE name = 'names'")"
+# import-du in any order: a directory's line before its contents (the mount point FreeBSD's du printed first), between them,
+# the root's first; each gives the rows of du's usual order (contents first)
+mkdir -p "$T/ord"
+printf '4\t./s/a/x\n8\t./s/a\n2\t./s/b\n12\t./s\n16\t.\n' > "$T/ord/0"
+printf '12\t./s\n4\t./s/a/x\n8\t./s/a\n2\t./s/b\n16\t.\n' > "$T/ord/1"
+printf '4\t./s/a/x\n12\t./s\n2\t./s/b\n8\t./s/a\n16\t.\n' > "$T/ord/2"
+printf '16\t.\n12\t./s\n8\t./s/a\n4\t./s/a/x\n2\t./s/b\n' > "$T/ord/3"
+for i in 0 1 2 3; do
+    $B add-root "ord$i" /nonexistent/ord$i --offline > /dev/null && $B import-du "ord$i" "$T/ord/$i" --quiet > /dev/null || no "import-du order $i"
+    eq "import-du order $i: the directories" "s s/a" "$($B find "ord$i" --dirs --quiet | sort | tr '\n' ' ' | sed 's/ $//')"
+    eq "import-du order $i: the files" "s/a/x s/b" "$($B find "ord$i" --files --quiet | sort | tr '\n' ' ' | sed 's/ $//')"
+    eq "import-du order $i: the usage" "a 8|b 2|s 12|x 4" \
+       "$(db_of "ord$i" "SELECT name || ' ' || usage_kib FROM locations WHERE parent != 0 ORDER BY name" | tr '\n' '|' | sed 's/|$//')"
+    eq "import-du order $i: --in s" "s/a s/b s/a/x" "$($B find "ord$i" --in s --quiet | tr '\n' ' ' | sed 's/ $//')"
+    eq "import-du order $i: dirs" "0" "$(dirs_bad "ord$i")"
+    eq "import-du order $i: the root's total" "16" "$(db_of "ord$i" "SELECT usage_kib FROM locations WHERE parent = 0")"
+done
+eq "a directory whose line came first: kind d" "d" "$(db_of ord1 "SELECT kind FROM locations WHERE name = 's'")"
+# a catalogue an older import-du left with a directory as a file and the paths under it shortened: the next import mends it
+sql_script "$T/state/lhde/catalogue/ord1.db" "UPDATE locations SET kind = 'f', type = NULL WHERE name = 's';
+    DELETE FROM dirs WHERE path = 's'; UPDATE dirs SET path = 'a' WHERE path = 's/a'"
+eq "the broken catalogue: dirs" "1" "$(dirs_bad ord1)"
+$B import-du ord1 "$T/ord/1" --quiet > /dev/null
+eq "mended: dirs" "0" "$(dirs_bad ord1)"
+eq "mended: the rows" "s s/a s/a/x s/b" "$($B find ord1 --quiet | sort | tr '\n' ' ' | sed 's/ $//')"
 # rename-root: the row, the file, the thumbnails' directory and their recorded paths
 work=$($B find t --tag work --quiet | wc -l | tr -d ' ')
 $B rename-root t t2 > /dev/null || no "rename-root"
