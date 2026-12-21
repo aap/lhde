@@ -1,13 +1,14 @@
 #!/bin/sh
-# make check-liblhcat: lhde-cat over a scratch root (docs/CATALOGUE.md). 100 files with attributes and 20 JPEGs with EXIF
-# dates (Pillow; the picture checks skip without it): import-du of a listing (in any order, outside the excludes), index (rows, EXIF, attributes), a second
-# index reading nothing again, find by tag, date, type, text, colour and directory, set / tag / unset with the journal,
-# deferred writes and commit, a file changed before the write-back (a conflict, not overwritten), a duplicate and a
-# retried operation id, two offline edits against one revision (tags merge, set/set conflicts), touch after an external
-# change, a move and a duplicate as relations, an interrupted and a killed scan (nothing gone, resumed), thumbnails through
-# flxp-thumb; then liblhcat's own test (normalization, picture headers, sha256, a 2,000,000-line listing under 30 s and a
-# tag query on it under 50 ms; LHCAT_PERF_LINES=N for another size). Needs setfattr/getfattr (on FreeBSD extattr's tools
-# through tests/headless/xattrs.sh); everything is under a temporary directory removed at the end.
+# make check-liblhcat: lhde-cat over a scratch root (docs/CATALOGUE.md). 100 files with attributes and 20 JPEGs with
+# EXIF dates (Pillow; the picture checks skip without it): import-du of a listing (in any order, outside the excludes),
+# index (rows, EXIF, attributes), a second index reading nothing again, prune and --vacuum, find by tag, date, type,
+# text, colour and directory, set / tag / unset with the journal, deferred writes and commit, a file changed before the
+# write-back (a conflict, not overwritten), a duplicate and a retried operation id, two offline edits against one
+# revision (tags merge, set/set conflicts), touch after an external change, a move and a duplicate as relations, an
+# interrupted and a killed scan (nothing gone, resumed), thumbnails through flxp-thumb; then liblhcat's own test
+# (normalization, picture headers, sha256, a 2,000,000-line listing under 30 s and a tag query on it under 50 ms;
+# LHCAT_PERF_LINES=N for another size). Needs setfattr/getfattr (on FreeBSD extattr's tools through
+# tests/headless/xattrs.sh); everything is under a temporary directory removed at the end.
 cd "$(dirname "$0")/.." || exit 1
 B=$PWD/build/bin/lhde-cat
 T=$(mktemp -d)
@@ -424,6 +425,48 @@ pkill -P $reader 2> /dev/null; kill $reader 2> /dev/null; wait $reader 2> /dev/n
 has "refused while open" "in use" "$(cat "$T/busy")"
 eq "and left as it was" "t2" "$(db_of t2 "SELECT name FROM roots")"
 $B rename-root t2 t > /dev/null || no "rename-root back"
+
+# ---- prune: forgetting what is gone -----------------------------------------------------------------------------------
+# a listing, then one without a subtree (60,000 rows gone: the name index made again whole), prune, --vacuum
+awk 'BEGIN { for (d = 0; d < 30; d++) { for (i = 0; i < 2000; i++) printf "4\t./old/d%d/f%05d.txt\n", d, i; printf "8004\t./old/d%d\n", d }
+             print "240124\t./old"; for (i = 0; i < 50; i++) printf "4\t./new/n%03d.txt\n", i; print "204\t./new"; print "240330\t." }' > "$T/pr1.txt"
+grep -v '^[0-9]*	\./old' "$T/pr1.txt" > "$T/pr2.txt"
+$B add-root pr /nonexistent/pr --offline > /dev/null
+$B import-du pr "$T/pr1.txt" --quiet > /dev/null
+has "prune: the second listing marks the subtree gone" "60031 gone" "$($B import-du pr "$T/pr2.txt" --quiet)"
+before=$(wc -c < "$T/state/lhde/catalogue/pr.db")
+out=$($B prune pr)
+has "prune: the count" "pruned 60031 gone locations (31 directories), 60031 objects" "$out"
+has "prune: the file keeps its size until VACUUM" "until VACUUM" "$out"
+eq "prune: no gone rows, no rows of them anywhere" "0|0|0|52" \
+   "$(db_of pr "SELECT count(*) FROM locations WHERE state = 'gone'")|$(db_of pr "SELECT count(*) FROM dirs WHERE id NOT IN (SELECT id FROM locations)")|$(db_of pr "SELECT count(*) FROM objects WHERE id NOT IN (SELECT object_id FROM locations)")|$(db_of pr "SELECT count(*) FROM objects")"
+eq "prune: stats" "gone                       0" "$($B stats pr | grep '^gone')"
+eq "prune: find" "51" "$($B find pr --quiet | wc -l | tr -d ' ')"
+eq "prune: the name index made again" "0|50" "$($B find pr --name f0001 --quiet | wc -l | tr -d ' ')|$($B find pr --name .txt --quiet | wc -l | tr -d ' ')"
+eq "prune: --in" "new/n000.txt" "$($B find pr --in new --limit 1 --quiet)"
+eq "prune: dirs" "0" "$(dirs_bad pr)"
+has "prune --vacuum" "vacuumed" "$($B prune pr --vacuum)"
+after=$(wc -c < "$T/state/lhde/catalogue/pr.db")
+[ "$after" -lt $((before / 4)) ] && ok || no "prune --vacuum: the file shrinks ($before to $after bytes)"
+# an index's gone files: their attributes, tags and text go, an edit not written keeps its file (and the directory above
+# it), the journal keeps every operation and the objects it names; --gone-before leaves the recent ones
+P=$T/prunes
+mkdir -p "$P/d/e" && for f in a b c d/x d/e/y keep; do echo "$f" > "$P/$f"; setfattr -n user.xdg.tags -v "gone-tag" "$P/$f"; done
+$B add-root prunes "$P" > /dev/null && $B index prunes --quiet > /dev/null
+$B set "$P/b" desc "written" --write > /dev/null
+$B set "$P/d/e/y" desc "not written yet" --defer > /dev/null
+jn=$(db_of prunes "SELECT count(*) FROM journal")
+rm -r "$P/a" "$P/b" "$P/c" "$P/d"
+$B index prunes --quiet > /dev/null
+eq "prune: --gone-before an older date leaves them" "0" "$($B prune prunes --gone-before 2001-01 | sed -n 's/^pruned \([0-9]*\) .*/\1/p')"
+out=$($B prune prunes)
+has "prune: the index's gone files (one object in the journal stays)" "pruned 4 gone locations (0 directories), 3 objects" "$out"
+has "prune: kept, an edit not written and the directories above it" "kept 1 gone locations with edits not written, 2 above" "$out"
+eq "prune: what stays" "d d/e d/e/y keep" "$(db_of prunes "SELECT name FROM locations WHERE parent != 0 ORDER BY name" | sed 's/^e$/d\/e/; s/^y$/d\/e\/y/' | sort | tr '\n' ' ' | sed 's/ $//')"
+eq "prune: the tags of the pruned objects" "2" "$(db_of prunes "SELECT count(*) FROM tags WHERE tag = 'gone-tag'")"
+eq "prune: the journal whole" "$jn" "$(db_of prunes "SELECT count(*) FROM journal")"
+eq "prune: the object of an operation kept" "1" "$(db_of prunes "SELECT count(*) FROM objects WHERE id IN (SELECT object_id FROM journal WHERE value = 'written')")"
+eq "prune: its attributes gone" "0" "$(db_of prunes "SELECT count(*) FROM attrs WHERE object_id IN (SELECT object_id FROM journal WHERE value = 'written')")"
 
 # ---- machines: machines.ini, roots bound to them, the probe (a stand-in ssh: up answers, slow never does) ----------
 mkdir -p "$T/config/lhde" "$T/bin"

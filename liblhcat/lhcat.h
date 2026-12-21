@@ -125,6 +125,22 @@ typedef void (*lhcat_progress_fn)(void *ctx, const struct lhcat_progress *p);
 int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, const char *exclude, lhcat_progress_fn fn, void *ctx,
                     struct lhcat_progress *out);
 
+/* Forget what is gone: the locations marked gone (last observed before gone_before_ms, 0: all of them) with their dirs
+   rows and name index rows, and the objects no location that stays holds, with their attributes, tags, picture facts,
+   thumbnails (the rows, and the files copied into NAME.thumbs/), hashes, text and relations. Kept: a gone location whose
+   object has an edit not written or a conflict, every location above one that stays, and the object of every operation in
+   the journal (the journal is the record and is not touched). One transaction; the file keeps its size until
+   lhcat_vacuum. 0, or -1 on an error (nothing changed). */
+struct lhcat_prune_counts {
+    uint64_t locations, dirs, objects, attrs, tags, pictures, thumbs, hashes, relations;   /* removed */
+    uint64_t kept_pending, kept_above;  /* gone locations kept: an edit not written; above a location that stays */
+};
+int lhcat_prune(lhcat *c, int64_t gone_before_ms, struct lhcat_prune_counts *n);
+/* the database's size in bytes (its pages, free ones included); VACUUM: the free pages given back to the file system
+   (needs the file's size free again, in TMPDIR and beside it for the log); 0 or -1 */
+int64_t lhcat_file_size(lhcat *c);
+int lhcat_vacuum(lhcat *c);
+
 struct lhcat_index_opts {
     int thumbs;                         /* 0, or 128 / 256: the freedesktop thumbnail of every picture (flxp-thumb) */
     int self_contained;                 /* thumbnails copied under the catalogue's own directory */

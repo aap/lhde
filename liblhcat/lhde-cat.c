@@ -53,6 +53,8 @@ static const char *USAGE =
     "  resolve PATH ATTR file|catalogue          settle a conflict for the file's value or the catalogue's\n"
     "  journal NAME [--since DATE] [--path PATH] [--json]\n"
     "  relations NAME                            moved / replaced / duplicate objects to confirm\n"
+    "  prune NAME [--gone-before DATE] [--vacuum]   forget the locations marked gone (last seen before DATE) and the\n"
+    "                                            objects only they held; --vacuum gives the space back to the file system\n"
     "ATTR: desc, tags, comment, color, run, author, source, build, notes, todo, or a user.* name.\n"
     "Writes go to the file at once on a root whose authority is the file system, are deferred to commit on one whose\n"
     "authority is the catalogue; --write and --defer choose.\n";
@@ -623,6 +625,51 @@ static int attr_list(const char *name, const char *where, const char *title)
     return 0;
 }
 
+/* ---- prune -------------------------------------------------------------------------------------------------------- */
+
+static int cmd_prune(int argc, char **argv)
+{
+    if (argc < 1) return usage();
+    int64_t before = 0;
+    int vacuum = 0;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--gone-before") && i + 1 < argc) {
+            /* YYYY, YYYY-MM, YYYY-MM-DD, a time may follow: local time */
+            struct tm tm = { 0 };
+            int y = 0, mo = 1, d = 1, h = 0, mi = 0, sec = 0;
+            if (sscanf(argv[++i], "%d-%d-%d%*[ T]%d:%d:%d", &y, &mo, &d, &h, &mi, &sec) < 1 || y < 1970)
+                return fail("--gone-before %s: YYYY, YYYY-MM or YYYY-MM-DD", argv[i], NULL);
+            tm.tm_year = y - 1900, tm.tm_mon = mo - 1, tm.tm_mday = d, tm.tm_hour = h, tm.tm_min = mi, tm.tm_sec = sec;
+            tm.tm_isdst = -1;
+            before = (int64_t)mktime(&tm) * 1000;
+        }
+        else if (!strcmp(argv[i], "--vacuum")) vacuum = 1;
+        else return usage();
+    lhcat *c = open_name(argv[0]);
+    if (!c) return 1;
+    int64_t size0 = lhcat_file_size(c);
+    struct lhcat_prune_counts n;
+    double t0 = now_s();
+    if (lhcat_prune(c, before, &n)) { fprintf(stderr, "lhde-cat: %s\n", lhcat_error(c)); lhcat_close(c); return 1; }
+    printf("pruned %llu gone locations (%llu directories), %llu objects, %llu attributes, %llu tags, %llu pictures,"
+           " %llu thumbnails, %llu hashes, %llu relations in %.1f s\n", (unsigned long long)n.locations,
+           (unsigned long long)n.dirs, (unsigned long long)n.objects, (unsigned long long)n.attrs, (unsigned long long)n.tags,
+           (unsigned long long)n.pictures, (unsigned long long)n.thumbs, (unsigned long long)n.hashes,
+           (unsigned long long)n.relations, now_s() - t0);
+    if (n.kept_pending || n.kept_above)
+        printf("kept %llu gone locations with edits not written, %llu above locations that are not gone\n",
+               (unsigned long long)n.kept_pending, (unsigned long long)n.kept_above);
+    if (vacuum) {
+        t0 = now_s();
+        if (lhcat_vacuum(c)) { fprintf(stderr, "lhde-cat: vacuum: %s\n", lhcat_error(c)); lhcat_close(c); return 1; }
+        printf("vacuumed: %.1f MB, was %.1f MB (%.1f s)\n", lhcat_file_size(c) / 1e6, size0 / 1e6, now_s() - t0);
+    } else if (n.locations) {
+        printf("the file keeps its %.1f MB until VACUUM: lhde-cat prune %s --vacuum\n", size0 / 1e6, argv[0]);
+    }
+    lhcat_close(c);
+    return 0;
+}
+
 static int cmd_relations(int argc, char **argv)
 {
     if (argc != 1) return usage();
@@ -984,6 +1031,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "resolve")) return cmd_resolve(n, a);
     if (!strcmp(cmd, "journal")) return cmd_journal(n, a);
     if (!strcmp(cmd, "relations")) return cmd_relations(n, a);
+    if (!strcmp(cmd, "prune")) return cmd_prune(n, a);
     if (!strcmp(cmd, "--help") || !strcmp(cmd, "-h") || !strcmp(cmd, "help")) { fputs(USAGE, stdout); return 0; }
     return usage();
 }

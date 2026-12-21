@@ -43,7 +43,8 @@ holds the thumbnails of an index run with `--self-contained`. The databases use 
   are computed on demand only: `lhde-cat hash PATH`, or `index --hash`. The walk does not read whole files otherwise.
 - **Absence.** An index records observations only. A location becomes `gone` when a scan that completed listed its
   directory whole and the location was not in it (and so does what was under a gone directory). An interrupted scan, a
-  killed one, or a directory that could not be listed marks nothing gone. Gone locations are kept (their history with them).
+  killed one, or a directory that could not be listed marks nothing gone. Gone locations are kept (their history with them)
+  until `prune` ("Forgetting what is gone").
 - **Scans** (`scans`: subpath, started, finished, status `running`, `interrupted`, `complete`, `failed`, `abandoned`, the
   cursor): an index commits every 2 seconds with its cursor (the last entry done, in the walk's order: names sorted
   bytewise, a directory's entries right after it), and the next `index` of the same subpath goes on from there with the
@@ -176,6 +177,21 @@ index decides for each entry before it looks at it:
   mount point of the system's table below the root with what the catalogue knows of it: `not entered`, `under an
   excluded directory, not entered`, `excluded, not entered`, `entered (--cross-fs)` or `not reached yet`.
 
+### Forgetting what is gone
+
+**`lhde-cat prune NAME [--gone-before DATE] [--vacuum]`** removes the locations marked gone (with `--gone-before`, those
+last observed before DATE: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, local time) with their `dirs` rows and their rows in the name
+index, and the objects no location that stays holds, with their attributes, tags, text, picture facts, thumbnails (the
+rows, and the PNGs copied into `NAME.thumbs/`; the freedesktop cache is flxp's too and stays), hashes and relations. It
+keeps a gone location whose object has an edit not written or a conflict (`diff` and `conflicts` still show it), every
+location above one that stays, and the object of every operation in the journal. **The journal is not touched**: it is the
+record ("Edits are operations"), an operation id seen once must stay seen so that a replayed or retried operation is still
+the no-op it was, and keeping the objects it names keeps their ids from being given to new objects. One transaction; it
+prints what it removed and what it kept. More than 50,000 locations removed empties the name index and makes it again
+from the rows left (about 1 s a million). SQLite leaves the freed pages in the file: `--vacuum` gives them back (a
+`VACUUM`, which needs about the file's size free in `TMPDIR` and beside the file for the log, emptied after). Measured: a
+2.5 M-row catalogue with 2 M rows gone prunes in 8 s, and vacuums from 500 MB to 75 MB in under a second.
+
 An **offline** root (`add-root NAME PATH --offline`) is one whose PATH is not reachable from here, such as a listing made on
 another machine: it is filled by import-du only; `add-root NAME REALPATH` later gives it its real path.
 
@@ -184,6 +200,7 @@ another machine: it is filled by import-du only; `add-root NAME REALPATH` later 
     lhde-cat add-root NAME PATH [--authority filesystem|catalogue] [--offline] [--exclude GLOB]... [--machine NAME|-]
     lhde-cat excludes NAME [+GLOB|-GLOB]...
     lhde-cat import-du NAME FILE|- [--block BYTES] [--exclude GLOB]...
+    lhde-cat prune NAME [--gone-before DATE] [--vacuum]
     lhde-cat index NAME [SUBPATH] [--exclude GLOB]... [--cross-fs] [--time MIN] [--dry-run] [--budget MB] [--thumbs 128|256] ...
     lhde-cat roots | rename-root OLD NEW | machines [--probe]
     lhde-cat find NAME [--tag T] [--no-tag T [--include-unknown]] [--desc TEXT] [--text WORDS] [--name PART] [--type image/*]

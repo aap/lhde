@@ -582,6 +582,137 @@ int lhcat__mark_gone(lhcat *c, uint64_t *count)
     return lhcat__exec(c, "DELETE FROM lhcat_gone");
 }
 
+/* ---- prune: forgetting what is gone -------------------------------------------------------------------------------- */
+
+/* one statement's count of changed rows into *n (when n); -1 on an error */
+static int exec_count(lhcat *c, const char *sql, uint64_t *n)
+{
+    if (lhcat__exec(c, sql)) return -1;
+    if (n) *n += (uint64_t)sqlite3_changes(c->db);
+    return 0;
+}
+
+static int64_t one_int(lhcat *c, const char *sql)
+{
+    sqlite3_stmt *st = lhcat__prepare(c, sql);
+    int64_t v = st && sqlite3_step(st) == SQLITE_ROW ? sqlite3_column_int64(st, 0) : -1;
+    sqlite3_finalize(st);
+    return v;
+}
+
+int lhcat_prune(lhcat *c, int64_t gone_before_ms, struct lhcat_prune_counts *n)
+{
+    struct lhcat_prune_counts z;
+    if (!n) n = &z;
+    memset(n, 0, sizeof *n);
+    char **files = NULL;
+    size_t nfiles = 0, capfiles = 0;
+    if (lhcat__exec(c, "CREATE TEMP TABLE IF NOT EXISTS lhcat_prune(id INTEGER PRIMARY KEY);"
+                       "CREATE TEMP TABLE IF NOT EXISTS lhcat_prune_obj(id INTEGER PRIMARY KEY);"
+                       "BEGIN IMMEDIATE; DELETE FROM lhcat_prune; DELETE FROM lhcat_prune_obj"))
+        return -1;
+    char sql[1024];
+    /* the gone locations (last observed before the date) */
+    snprintf(sql, sizeof sql, "INSERT INTO lhcat_prune SELECT id FROM locations WHERE state = 'gone' AND parent != 0"
+             " AND (%lld = 0 OR coalesce(observed_at, 0) < %lld)", (long long)gone_before_ms, (long long)gone_before_ms);
+    if (lhcat__exec(c, sql)) goto fail;
+    /* kept: one whose object has an edit not written yet (or a conflict), and every location above one that stays */
+    if (exec_count(c, "DELETE FROM lhcat_prune WHERE id IN (SELECT l.id FROM attrs a CROSS JOIN locations l"
+                      " ON l.object_id = a.object_id WHERE a.pending != 'none')", &n->kept_pending))
+        goto fail;
+    if (exec_count(c, "WITH RECURSIVE keep(id) AS (SELECT l.parent FROM lhcat_prune p CROSS JOIN locations l ON l.parent = p.id"
+                      " WHERE l.id NOT IN (SELECT id FROM lhcat_prune) UNION"
+                      " SELECT l.parent FROM keep k CROSS JOIN locations l ON l.id = k.id WHERE l.parent != 0)"
+                      " DELETE FROM lhcat_prune WHERE id IN (SELECT id FROM keep)", &n->kept_above))
+        goto fail;
+    /* the objects at no location that stays */
+    if (lhcat__exec(c, "INSERT OR IGNORE INTO lhcat_prune_obj SELECT l.object_id FROM lhcat_prune p CROSS JOIN locations l ON l.id = p.id;"
+                       "DELETE FROM lhcat_prune_obj WHERE EXISTS (SELECT 1 FROM locations l WHERE l.object_id = lhcat_prune_obj.id"
+                       " AND l.id NOT IN (SELECT id FROM lhcat_prune))"))
+        goto fail;
+    int64_t count = one_int(c, "SELECT count(*) FROM lhcat_prune");
+    if (count < 0) goto fail;
+    /* the name index: the rows one by one, or for many all of it, made again after the commit */
+    if (count > 50000) {
+        if (lhcat__exec(c, "INSERT INTO names(names) VALUES('delete-all'); UPDATE names_upto SET upto = 0")) goto fail;
+    } else if (lhcat__exec(c, "INSERT INTO names(names, rowid, name) SELECT 'delete', l.id, l.name FROM lhcat_prune p"
+                              " CROSS JOIN locations l ON l.id = p.id WHERE l.id <= (SELECT upto FROM names_upto)")) {
+        goto fail;
+    }
+    /* the thumbnails copied into NAME.thumbs/ (the freedesktop cache's are flxp's too and stay) */
+    {
+        char dir[PATH_MAX], pre[PATH_MAX + 64];
+        lhcat_dir(dir, sizeof dir);
+        snprintf(pre, sizeof pre, "%s/%s.thumbs/", dir, c->name);
+        sqlite3_stmt *st = lhcat__prepare(c, "SELECT cache_path FROM thumbs WHERE object_id IN (SELECT id FROM lhcat_prune_obj)"
+                                             " AND substr(cache_path, 1, length(?1)) = ?1");
+        if (!st) goto fail;
+        sqlite3_bind_text(st, 1, pre, -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            if (nfiles == capfiles) {
+                capfiles = capfiles ? capfiles * 2 : 64;
+                char **f = realloc(files, capfiles * sizeof *f);
+                if (!f) break;
+                files = f;
+            }
+            files[nfiles] = strdup((const char *)sqlite3_column_text(st, 0));
+            if (files[nfiles]) nfiles++;
+        }
+        sqlite3_finalize(st);
+    }
+    if (exec_count(c, "DELETE FROM dirs WHERE id IN (SELECT id FROM lhcat_prune)", &n->dirs)
+        || exec_count(c, "DELETE FROM locations WHERE id IN (SELECT id FROM lhcat_prune)", &n->locations)
+        || exec_count(c, "DELETE FROM attrs WHERE object_id IN (SELECT id FROM lhcat_prune_obj)", &n->attrs)
+        || exec_count(c, "DELETE FROM tags WHERE object_id IN (SELECT id FROM lhcat_prune_obj)", &n->tags)
+        || exec_count(c, "DELETE FROM picture WHERE object_id IN (SELECT id FROM lhcat_prune_obj)", &n->pictures)
+        || exec_count(c, "DELETE FROM thumbs WHERE object_id IN (SELECT id FROM lhcat_prune_obj)", &n->thumbs)
+        || exec_count(c, "DELETE FROM hashes WHERE object_id IN (SELECT id FROM lhcat_prune_obj)", &n->hashes)
+        || exec_count(c, "DELETE FROM relations WHERE object_a IN (SELECT id FROM lhcat_prune_obj)"
+                         " OR object_b IN (SELECT id FROM lhcat_prune_obj)", &n->relations))
+        goto fail;
+    if (one_int(c, "SELECT count(*) FROM sqlite_schema WHERE name = 'text'") > 0
+        && lhcat__exec(c, "DELETE FROM text WHERE rowid IN (SELECT id FROM lhcat_prune_obj)"))
+        goto fail;
+    /* an object the journal names stays (its operations are the record, and its id is never given to another) */
+    if (exec_count(c, "DELETE FROM objects WHERE id IN (SELECT id FROM lhcat_prune_obj)"
+                      " AND id NOT IN (SELECT object_id FROM journal WHERE object_id IS NOT NULL)", &n->objects))
+        goto fail;
+    /* a new location may take an id past the last one left: the name index must not take it as indexed */
+    if (lhcat__exec(c, "UPDATE names_upto SET upto = min(upto, (SELECT coalesce(max(id), 0) FROM locations));"
+                       "DELETE FROM lhcat_prune; DELETE FROM lhcat_prune_obj; COMMIT"))
+        goto fail;
+    lhcat__forget_all(c);
+    for (size_t i = 0; i < nfiles; i++) { unlink(files[i]); free(files[i]); }
+    free(files);
+    if (lhcat_names_update(c, 0, NULL) < 0) return -1;
+    return 0;
+fail:
+    {
+        char keep[sizeof c->err];
+        memcpy(keep, c->err, sizeof keep);
+        sqlite3_exec(c->db, "ROLLBACK", NULL, NULL, NULL);
+        memcpy(c->err, keep, sizeof keep);
+    }
+    for (size_t i = 0; i < nfiles; i++) free(files[i]);
+    free(files);
+    return -1;
+}
+
+int64_t lhcat_file_size(lhcat *c)
+{
+    int64_t pages = one_int(c, "PRAGMA page_count"), size = one_int(c, "PRAGMA page_size");
+    return pages < 0 || size < 0 ? -1 : pages * size;
+}
+
+int lhcat_vacuum(lhcat *c)
+{
+    /* the copy VACUUM makes goes to a temporary file, not into memory; the log it writes is emptied after */
+    int rc = lhcat__exec(c, "PRAGMA temp_store = FILE; VACUUM");
+    lhcat__exec(c, "PRAGMA temp_store = MEMORY");
+    if (!rc) rc = lhcat__exec(c, "PRAGMA wal_checkpoint(TRUNCATE)");
+    return rc;
+}
+
 /* ---- a folder's rows ---------------------------------------------------------------------------------------------- */
 
 int lhcat_list_dir(lhcat *c, const char *rel, lhcat_entry_fn fn, void *ctx)
