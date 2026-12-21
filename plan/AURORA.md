@@ -270,7 +270,7 @@ demo's own share from 5.9 to 1.8 % and leave picom's untouched. The GPU column i
 charging so the power tile does not pulse; then once more charging, for the pulse), from the source tree after `make -j4`:
 
 ```
-lhde-session theme aerovision
+lhde-session theme aerovision     # with the session already running on :1 (lhde-session start from a console login on tty2); the control commands fail with "unable to open display :1" otherwise
 build/bin/flxp ~ &                  # one Explorer at its default 780x520, left alone; nothing else moving
 tools/lhde-measure --seconds 120 --json /tmp/m-idle.json
 tools/lhde-measure --seconds 120 --workload aurora 780x126 --fps 15 --sprites --json /tmp/m-a15s.json
