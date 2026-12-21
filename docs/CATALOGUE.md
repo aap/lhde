@@ -121,23 +121,28 @@ catalogue can be copied whole. A missing thumbnail invalidates nothing.
 All three are incremental and can run again at any time.
 
 1. **`lhde-cat import-du NAME FILE [--exclude GLOB]...`** reads a `du -a` listing (`SIZE<TAB>./PATH` a line, SIZE in
-   `--block` bytes, du's 1024 by default; `-` for stdin): every line a location observed as "listed", with its disk usage in `usage_kib` and its
-   type by name, directories made as the parents of other lines. A directory's own line is its total: it is kept on the
-   directory's location and never summed; the root's (the `.` line) is the root's total. The order of the lines does not
-   matter: a line before its directory's contents (as FreeBSD's `du` prints a mount point, or any listing put together
-   by hand) makes a file at first, which becomes a directory, its usage kept, when a line under it comes; every line is
-   placed by its whole path. An empty directory's line has no lines under it and is recorded as a file.
-   A listing is a walk somebody else made, so the root's excludes and the run's (`--exclude GLOB`, repeatable) apply to it
-   as to an index (see "What a walk enters"): a line they match, and every line under it, is left out as if the listing
-   did not have it, and counted (`N excluded`). The listing does not say which lines are directories, so a glob for
-   directories only (`stash/`) matches any line. What an earlier listing put there is then marked gone like any
-   listed-only location the listing no longer has (`prune` removes it). Make the listing with `du -ax` from the root's
-   directory (`ssh -C HOST 'cd DIR && du -ax'`): `-x` keeps du on the root's file system, and a mount point inside the
-   root is better excluded (`lhde-cat excludes NAME +MOUNT/`), since `du -x` still prints the mount point's own line (FreeBSD's
-   before anything else) and without `-x` the other file system's whole tree comes with it. Its own root, with its own
-   listing, is the place for that tree. A location an index has stat'ed
-   keeps its facts; a listed-only location the listing no longer has is marked gone. Paths are kept as the bytes they are.
-   It commits every 10,000 lines, so `find` works on what is in while it runs.
+   `--block` bytes, du's 1024 by default; `-` for stdin): every line a location observed as "listed", with its disk
+   usage in `usage_kib` and its type by name, directories made as the parents of other lines. A directory's own line is
+   its total: it is kept on the directory's location and never summed; the root's (the `.` line) is the root's total. A
+   location an index has stat'ed keeps its facts; a listed-only location the listing no longer has is marked gone. Paths
+   are kept as the bytes they are. It commits every 10,000 lines, so `find` works on what is in while it runs.
+
+   The order of the lines does not matter: a line before its directory's contents (as FreeBSD's `du` prints a mount
+   point, or any listing put together by hand) makes a file at first, which becomes a directory, its usage kept, when a
+   line under it comes; every line is placed by its whole path. An empty directory's line has no lines under it and is
+   recorded as a file.
+
+   A listing is a walk somebody else made, so the root's excludes and the run's (`--exclude GLOB`, repeatable) apply to
+   it as to an index (see "What a walk enters"): a line they match, and every line under it, is left out as if the
+   listing did not have it, and counted (`N excluded`). The listing does not say which lines are directories, so a glob
+   for directories only (`stash/`) matches any line. What an earlier listing put there is then marked gone like any
+   listed-only location the listing no longer has (`prune` removes it).
+
+   Make the listing with `du -axk` in the root's directory (`ssh -C HOST 'cd DIR && du -axk'`): `-x` keeps du on the
+   root's file system, `-k` makes the sizes KiB on FreeBSD too (whose `du` counts 512-byte blocks unless `BLOCKSIZE`
+   says otherwise). A mount point inside the root is better excluded (`lhde-cat excludes NAME +MOUNT/`): `du -x` still
+   prints the mount point's own line, and without `-x` the other file system's whole tree comes with it. That tree
+   belongs in a root of its own, with its own listing.
 2. **`lhde-cat index NAME [SUBPATH]`** walks the root, one entry at a time, on its own file system and outside the excluded
    paths (see "What a walk enters"): an entry whose size, mtime, ctime and inode are the location's is not read again (only its observed time;
    the ctime is what changes when an attribute changes). A new or changed entry gets its type, its attributes observed and,

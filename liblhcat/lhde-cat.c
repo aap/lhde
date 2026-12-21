@@ -28,7 +28,7 @@ static const char *USAGE =
     "  excludes NAME [+GLOB|-GLOB]...            the root's exclude globs (relative to the root, a trailing / for\n"
     "                                            directories, ** any depth), with some added or removed\n"
     "  import-du NAME FILE [--block BYTES] [--exclude GLOB]...\n"
-    "                                            a du -ax listing (FILE - for stdin) as listed-only locations, outside\n"
+    "                                            a du -axk listing (FILE - for stdin) as listed-only locations, outside\n"
     "                                            the root's excludes and these\n"
     "  index NAME [SUBPATH] [--thumbs 128|256] [--self-contained] [--sniff] [--hash] [--budget MB] [--restart] [--quiet]\n"
     "           [--exclude GLOB]... [--cross-fs|--one-fs] [--time MIN] [--dry-run]\n"

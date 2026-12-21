@@ -167,6 +167,10 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
 - 2026-12-13 lhde-cat find --path-re: a literal run found in a directory's path takes in every row under it, gathered and sorted
   before the first row comes (`^src/.*\.c$` 830 ms for the first page on vishnu); walking the matching directories' subtrees
   would let a limit stop early.
+- 2026-12-21 lhde-cat show PATH resolves PATH on this machine first, so a path under an offline root that does not exist here
+  is refused ("No such file or directory") although the catalogue has it.
+- 2026-12-21 import-du: an empty directory's line looks like a file's and is recorded as kind f (du -a does not say); a later
+  index puts it right, an offline root keeps it.
 
 ## FreeBSD
 - 2026-11-14 The battery is the sysctls' sum: no model, capacity or per-battery rows in the power flyout (ACPIIO_BATT_GET_BIX /
