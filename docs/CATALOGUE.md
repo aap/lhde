@@ -119,13 +119,22 @@ catalogue can be copied whole. A missing thumbnail invalidates nothing.
 
 All three are incremental and can run again at any time.
 
-1. **`lhde-cat import-du NAME FILE`** reads a `du -a` listing (`SIZE<TAB>./PATH` a line, SIZE in `--block` bytes, du's
-   1024 by default; `-` for stdin): every line a location observed as "listed", with its disk usage in `usage_kib` and its
+1. **`lhde-cat import-du NAME FILE [--exclude GLOB]...`** reads a `du -a` listing (`SIZE<TAB>./PATH` a line, SIZE in
+   `--block` bytes, du's 1024 by default; `-` for stdin): every line a location observed as "listed", with its disk usage in `usage_kib` and its
    type by name, directories made as the parents of other lines. A directory's own line is its total: it is kept on the
    directory's location and never summed; the root's (the `.` line) is the root's total. The order of the lines does not
    matter: a line before its directory's contents (as FreeBSD's `du` prints a mount point, or any listing put together
    by hand) makes a file at first, which becomes a directory, its usage kept, when a line under it comes; every line is
-   placed by its whole path. An empty directory's line has no lines under it and is recorded as a file. A location an index has stat'ed
+   placed by its whole path. An empty directory's line has no lines under it and is recorded as a file.
+   A listing is a walk somebody else made, so the root's excludes and the run's (`--exclude GLOB`, repeatable) apply to it
+   as to an index (see "What a walk enters"): a line they match, and every line under it, is left out as if the listing
+   did not have it, and counted (`N excluded`). The listing does not say which lines are directories, so a glob for
+   directories only (`stash/`) matches any line. What an earlier listing put there is then marked gone like any
+   listed-only location the listing no longer has (`prune` removes it). Make the listing with `du -ax` from the root's
+   directory (`ssh -C HOST 'cd DIR && du -ax'`): `-x` keeps du on the root's file system, and a mount point inside the
+   root is better excluded (`lhde-cat excludes NAME +MOUNT/`), since `du -x` still prints the mount point's own line (FreeBSD's
+   before anything else) and without `-x` the other file system's whole tree comes with it. Its own root, with its own
+   listing, is the place for that tree. A location an index has stat'ed
    keeps its facts; a listed-only location the listing no longer has is marked gone. Paths are kept as the bytes they are.
    It commits every 10,000 lines, so `find` works on what is in while it runs.
 2. **`lhde-cat index NAME [SUBPATH]`** walks the root, one entry at a time, on its own file system and outside the excluded
@@ -149,7 +158,7 @@ index decides for each entry before it looks at it:
   root's is one too. A mount point is recorded as a location of kind `m`, coverage 0 (not entered), and nothing under it.
   `--cross-fs` walks into them as into any directory.
 - **Excludes**: globs matched against the path relative to the root, the root's list (`roots.excludes`) and the run's
-  (`index --exclude GLOB`, repeatable). Like `.gitignore` but always anchored at the root: `n/` is the directory `n` at the
+  (`index --exclude GLOB`, repeatable; import-du's too, see "Filling it"). Like `.gitignore` but always anchored at the root: `n/` is the directory `n` at the
   top only; `*` and `?` stay within a name, `[...]` is a set, `**/` any number of whole names (`**/node_modules/` at any
   depth, `src/**` all under src), a trailing `/` only directories, a line starting with `#` a comment. An excluded entry
   is recorded as a location with state `excluded` (kind from the directory listing, no stat, no attributes) and not
@@ -174,6 +183,7 @@ another machine: it is filled by import-du only; `add-root NAME REALPATH` later 
 
     lhde-cat add-root NAME PATH [--authority filesystem|catalogue] [--offline] [--exclude GLOB]... [--machine NAME|-]
     lhde-cat excludes NAME [+GLOB|-GLOB]...
+    lhde-cat import-du NAME FILE|- [--block BYTES] [--exclude GLOB]...
     lhde-cat index NAME [SUBPATH] [--exclude GLOB]... [--cross-fs] [--time MIN] [--dry-run] [--budget MB] [--thumbs 128|256] ...
     lhde-cat roots | rename-root OLD NEW | machines [--probe]
     lhde-cat find NAME [--tag T] [--no-tag T [--include-unknown]] [--desc TEXT] [--text WORDS] [--name PART] [--type image/*]

@@ -27,7 +27,9 @@ static const char *USAGE =
     "  rename-root OLD NEW                       the root and its database renamed (not while another program has it open)\n"
     "  excludes NAME [+GLOB|-GLOB]...            the root's exclude globs (relative to the root, a trailing / for\n"
     "                                            directories, ** any depth), with some added or removed\n"
-    "  import-du NAME FILE [--block BYTES]       a du -a listing (FILE - for stdin) as listed-only locations\n"
+    "  import-du NAME FILE [--block BYTES] [--exclude GLOB]...\n"
+    "                                            a du -ax listing (FILE - for stdin) as listed-only locations, outside\n"
+    "                                            the root's excludes and these\n"
     "  index NAME [SUBPATH] [--thumbs 128|256] [--self-contained] [--sniff] [--hash] [--budget MB] [--restart] [--quiet]\n"
     "           [--exclude GLOB]... [--cross-fs|--one-fs] [--time MIN] [--dry-run]\n"
     "                                            scan the root (or SUBPATH); an unfinished scan resumes. It stays on the\n"
@@ -142,9 +144,15 @@ static int cmd_import_du(int argc, char **argv)
 {
     if (argc < 2) return usage();
     uint64_t block = 1024;
+    char excl[8192] = "";
     for (int i = 2; i < argc; i++)
         if (!strcmp(argv[i], "--block") && i + 1 < argc) block = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--quiet")) g_quiet = 1;
+        else if (!strcmp(argv[i], "--exclude") && i + 1 < argc) {
+            size_t k = strlen(excl), m = strlen(argv[++i]);
+            if (k + m + 2 > sizeof excl) return fail("too many --exclude globs", NULL, NULL);
+            snprintf(excl + k, sizeof excl - k, "%s%s", k ? "\n" : "", argv[i]);
+        }
         else return usage();
     lhcat *c = open_name(argv[0]);
     if (!c) return 1;
@@ -152,13 +160,14 @@ static int cmd_import_du(int argc, char **argv)
     if (!in) { lhcat_close(c); return fail("%s: %s", argv[1], strerror(errno)); }
     struct lhcat_progress p;
     g_t0 = now_s();
-    int rc = lhcat_import_du(c, in, block, du_progress, NULL, &p);
+    int rc = lhcat_import_du(c, in, block, excl, du_progress, NULL, &p);
     double t = now_s() - g_t0;
     if (!g_quiet && isatty(2)) fputc('\n', stderr);
     if (in != stdin) fclose(in);
     if (rc) fprintf(stderr, "lhde-cat: %s\n", lhcat_error(c));
-    else printf("%llu lines, %llu rows (%llu directories), %llu gone, %.1f s, %.0f lines/s\n", (unsigned long long)p.lines,
-                (unsigned long long)p.rows, (unsigned long long)p.dirs, (unsigned long long)p.gone, t, t > 0 ? p.lines / t : 0);
+    else printf("%llu lines, %llu rows (%llu directories), %llu excluded, %llu gone, %.1f s, %.0f lines/s\n",
+                (unsigned long long)p.lines, (unsigned long long)p.rows, (unsigned long long)p.dirs,
+                (unsigned long long)p.excluded, (unsigned long long)p.gone, t, t > 0 ? p.lines / t : 0);
     lhcat_close(c);
     return rc ? 1 : 0;
 }

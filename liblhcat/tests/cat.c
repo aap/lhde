@@ -1,6 +1,7 @@
 /* liblhcat's own checks (make check-liblhcat, run by tests/catalogue.sh): value normalization as flxp stores values,
    the picture readers on built headers, sha256, import-du in any order of a listing's lines, and the performance of a
-   large du listing: import of N generated lines (2,000,000 by default; argv[1]) under 30 s, a tag query on it under 50 ms. $XDG_STATE_HOME is the caller's scratch. */
+   large du listing: import of N generated lines (2,000,000 by default; argv[1]) under 30 s, a tag query on it under
+   50 ms. $XDG_STATE_HOME is the caller's scratch. */
 #define _GNU_SOURCE
 #include "lhcat.h"
 #include <sqlite3.h>
@@ -165,7 +166,7 @@ static void performance(long lines)
     FILE *in = fopen(listing, "r");
     struct lhcat_progress p;
     double t0 = now();
-    CHECK(lhcat_import_du(c, in, 1024, NULL, NULL, &p) == 0);
+    CHECK(lhcat_import_du(c, in, 1024, NULL, NULL, NULL, &p) == 0);
     double t = now() - t0;
     fclose(in);
     printf("perf: import-du of %ld lines: %.2f s (%.0f lines/s), %llu rows, %llu directories\n", lines, t, lines / t,
@@ -400,7 +401,7 @@ static void du_order(void)
         CHECK(c != NULL);
         if (!c) continue;
         FILE *in = fmemopen((void *)listings[i], strlen(listings[i]), "r");
-        CHECK(lhcat_import_du(c, in, 1024, NULL, NULL, NULL) == 0);
+        CHECK(lhcat_import_du(c, in, 1024, NULL, NULL, NULL, NULL) == 0);
         fclose(in);
         struct lhcat_query q = { 0 };
         struct rows r = { .n = 0 };

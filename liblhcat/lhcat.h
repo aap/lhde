@@ -105,7 +105,7 @@ struct lhcat_progress {
     uint64_t bytes_read;                /* index: bytes read from file contents (EXIF, sniffing, hashes, thumbnails) */
     uint64_t skipped_budget;            /* index: entries whose content reading the budget left for a later run */
     uint64_t unreadable;                /* index: directories that could not be listed (nothing under them is gone) */
-    uint64_t excluded;                  /* index: entries an exclude glob kept out (not walked) */
+    uint64_t excluded;                  /* index: entries an exclude glob kept out (not walked); import-du: lines */
     uint64_t mounts;                    /* index: mount points not entered (another file system) */
     int out_of_time;                    /* index: stopped by its time limit (it resumes) */
     int64_t scan;                       /* index: the scan's id */
@@ -118,8 +118,12 @@ typedef void (*lhcat_progress_fn)(void *ctx, const struct lhcat_progress *p);
    the catalogue as observations "listed": usage_kib (disk usage, not the file's length; a directory's line is its total,
    kept on its row but never summed), the type by name; directories are the parents of other lines, in whatever order the
    lines come (a location listed as a file becomes a directory when a line under it comes). A listed-only location
-   the listing no longer has is marked gone. One transaction per 10000 lines: what is in so far can be queried at once. */
-int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, lhcat_progress_fn fn, void *ctx, struct lhcat_progress *out);
+   the listing no longer has is marked gone. A line under one of the root's exclude globs or of exclude's (more globs for
+   this run, one a line; NULL none) is left out, as if the listing did not have it (a glob for directories only matches
+   any line: a listing does not say which are directories); p.excluded counts them. One transaction per 10000 lines:
+   what is in so far can be queried at once. */
+int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, const char *exclude, lhcat_progress_fn fn, void *ctx,
+                    struct lhcat_progress *out);
 
 struct lhcat_index_opts {
     int thumbs;                         /* 0, or 128 / 256: the freedesktop thumbnail of every picture (flxp-thumb) */

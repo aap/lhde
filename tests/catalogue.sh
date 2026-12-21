@@ -1,6 +1,6 @@
 #!/bin/sh
 # make check-liblhcat: lhde-cat over a scratch root (docs/CATALOGUE.md). 100 files with attributes and 20 JPEGs with EXIF
-# dates (Pillow; the picture checks skip without it): import-du of a listing, index (rows, EXIF, attributes), a second
+# dates (Pillow; the picture checks skip without it): import-du of a listing (in any order, outside the excludes), index (rows, EXIF, attributes), a second
 # index reading nothing again, find by tag, date, type, text, colour and directory, set / tag / unset with the journal,
 # deferred writes and commit, a file changed before the write-back (a conflict, not overwritten), a duplicate and a
 # retried operation id, two offline edits against one revision (tags merge, set/set conflicts), touch after an external
@@ -385,6 +385,23 @@ eq "the broken catalogue: dirs" "1" "$(dirs_bad ord1)"
 $B import-du ord1 "$T/ord/1" --quiet > /dev/null
 eq "mended: dirs" "0" "$(dirs_bad ord1)"
 eq "mended: the rows" "s s/a s/a/x s/b" "$($B find ord1 --quiet | sort | tr '\n' ' ' | sed 's/ $//')"
+# import-du outside the excludes: the root's and the run's; a glob for directories matches a lone line too (a mount point
+# du -x printed without its contents looks like a file)
+printf '9\t./stash\n4\t./stash/b/x\n5\t./stash/b\n1\t./mnt\n2\t./src/node_modules/m/i.js\n3\t./src/node_modules/m\n4\t./src/node_modules\n1\t./src/a.c\n7\t./x.iso\n6\t./src\n30\t.\n' > "$T/ex.txt"
+$B add-root ex /nonexistent/ex --offline > /dev/null
+$B excludes ex +stash/ +mnt/ +'**/node_modules/' > /dev/null
+out=$($B import-du ex "$T/ex.txt" --exclude '*.iso' --quiet)
+has "import-du: the excluded lines counted" "8 excluded" "$out"
+eq "import-du: outside the excludes" "src src/a.c" "$($B find ex --quiet | sort | tr '\n' ' ' | sed 's/ $//')"
+eq "import-du: nothing of them recorded" "0" "$(db_of ex "SELECT count(*) FROM locations WHERE name IN ('stash', 'b', 'x', 'mnt', 'node_modules', 'm', 'i.js', 'x.iso')")"
+eq "import-du: the root's total" "30" "$(db_of ex "SELECT usage_kib FROM locations WHERE parent = 0")"
+# what an earlier listing put under a glob added since is gone at the next import
+$B excludes ex -stash/ > /dev/null
+$B import-du ex "$T/ex.txt" --quiet > /dev/null
+eq "import-du: stash without its glob" "stash stash/b stash/b/x" "$({ echo stash; $B find ex --in stash --quiet; } | sort | tr '\n' ' ' | sed 's/ $//')"
+$B excludes ex +stash/ > /dev/null
+has "import-du: excluded since, gone" "3 gone" "$($B import-du ex "$T/ex.txt" --quiet)"
+eq "import-du: gone, not found" "src src/a.c x.iso" "$($B find ex --quiet | sort | tr '\n' ' ' | sed 's/ $//')"
 # rename-root: the row, the file, the thumbnails' directory and their recorded paths
 work=$($B find t --tag work --quiet | wc -l | tr -d ' ')
 $B rename-root t t2 > /dev/null || no "rename-root"

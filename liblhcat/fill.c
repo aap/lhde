@@ -995,6 +995,7 @@ struct du {
     lhcat *c;
     struct strmap dirs;                 /* directory path -> location */
     sqlite3_stmt *obj, *loc, *upd, *todir, *subdirs;
+    const char *root_list, *run_list;   /* the exclude globs (NULL: none) */
     int64_t now;
     struct lhcat_progress p;
 };
@@ -1055,7 +1056,20 @@ static int64_t du_row(struct du *d, int64_t parent, const char *name, size_t len
     return id;
 }
 
-/* the location of the directory path[0..len) and its parents' (made when missing) */
+/* path[0..len) matches an exclude glob; a listing does not say which lines are directories (an empty one's line looks
+   like a file's), so a glob for directories only matches any line */
+static int du_excluded(struct du *d, const char *path, size_t len)
+{
+    if (!d->root_list && !d->run_list) return 0;
+    char rel[PATH_MAX];
+    if (len >= sizeof rel) return 0;
+    memcpy(rel, path, len);
+    rel[len] = 0;
+    return lhcat_exclude_match(d->root_list, rel, 1, NULL, 0) || lhcat_exclude_match(d->run_list, rel, 1, NULL, 0);
+}
+
+/* the location of the directory path[0..len) and its parents' (made when missing); -1 when it or a parent is excluded
+   (kept in the map as -1, the top of an excluded subtree only) */
 static int64_t du_dir(struct du *d, const char *path, size_t len)
 {
     if (!len) return d->c->root_id;
@@ -1064,18 +1078,25 @@ static int64_t du_dir(struct du *d, const char *path, size_t len)
     const char *slash = memrchr(path, '/', len);
     size_t plen = slash ? (size_t)(slash - path) : 0;
     int64_t parent = du_dir(d, path, plen);
-    if (!parent) return 0;
+    if (parent <= 0) return parent;
+    if (du_excluded(d, path, len)) {
+        if (map_put(&d->dirs, path, len, -1)) { lhcat__fail(d->c, "out of memory"); return 0; }
+        return -1;
+    }
     const char *name = slash ? slash + 1 : path;
     id = du_row(d, parent, name, len - (size_t)(name - path), 'd', -1, "inode/directory");
     if (id) { map_put(&d->dirs, path, len, id); d->p.dirs++; }
     return id;
 }
 
-int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, lhcat_progress_fn fn, void *ctx, struct lhcat_progress *out)
+int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, const char *exclude, lhcat_progress_fn fn, void *ctx,
+                    struct lhcat_progress *out)
 {
     struct du d;
     memset(&d, 0, sizeof d);
     d.c = c;
+    d.root_list = c->excludes && *c->excludes ? c->excludes : NULL;
+    d.run_list = exclude && *exclude ? exclude : NULL;
     d.now = lhcat__now_ms();
     if (!block) block = 1024;
     d.obj = lhcat__prepare(c, "INSERT INTO objects(created_at) VALUES(?1)");
@@ -1120,7 +1141,13 @@ int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, lhcat_progress_fn fn, vo
         while (plen && path[plen - 1] == '/') path[--plen] = 0;
         int64_t kib = (int64_t)((sz * block + 1023) / 1024);
         int64_t known = !plen ? c->root_id : map_get(&d.dirs, path, plen);
-        if (known) {   /* a directory's total, after its contents (the root's: the "." line) */
+        if (!known && plen && du_excluded(&d, path, plen)) {   /* left out, and what comes under it */
+            if (map_put(&d.dirs, path, plen, -1)) { lhcat__fail(c, "out of memory"); goto out; }
+            known = -1;
+        }
+        if (known < 0) {
+            d.p.excluded++;
+        } else if (known) {   /* a directory's total, after its contents (the root's: the "." line) */
             sqlite3_reset(d.upd);
             sqlite3_bind_int64(d.upd, 1, known);
             sqlite3_bind_int64(d.upd, 2, kib);
@@ -1134,7 +1161,8 @@ int lhcat_import_du(lhcat *c, FILE *in, uint64_t block, lhcat_progress_fn fn, vo
             int64_t parent = du_dir(&d, path, dlen);
             if (!parent) goto out;
             const char *name = slash ? slash + 1 : path;
-            if (!du_row(&d, parent, name, plen - (size_t)(name - path), 'f', kib, lhcat_type_for_name(name))) goto out;
+            if (parent < 0) d.p.excluded++;
+            else if (!du_row(&d, parent, name, plen - (size_t)(name - path), 'f', kib, lhcat_type_for_name(name))) goto out;
         }
         if (d.p.lines % 10000 == 0) {   /* committed: a query sees what is in so far */
             if (lhcat__exec(c, "COMMIT") || lhcat__exec(c, "BEGIN IMMEDIATE")) goto out;
