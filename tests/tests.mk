@@ -75,13 +75,18 @@ w32test: $(W32_TESTS) $(TEST_DATA)
 check: all check-poison
 	tests/check.sh
 # win32 C++ cannot call glibc's wide functions (wchar_t is 16 bits there; flxp_crt.h poisons the names): a probe calling
-# wcslen must fail to compile where the same probe calling flxp_wcslen compiles
+# wcslen must fail to compile where the same probe calling flxp_wcslen compiles; and a loop counting 16-bit units, built
+# at -O2, must not become a call of the libc's wcslen (clang's loop idioms; W32FLAGS' -fno-builtin-wcslen)
 POISON_PROBE = printf '\043include <string>\nunsigned long f(const wchar_t* p) { return %s((const unsigned short*)p); }\n'
 check-poison:
 	@$(POISON_PROBE) flxp_wcslen | $(CXX) -std=c++17 $(W32FLAGS) -x c++ -fsyntax-only - || { echo "FAIL  check-poison: the probe does not compile with flxp_wcslen"; exit 1; }
 	@if $(POISON_PROBE) wcslen | $(CXX) -std=c++17 $(W32FLAGS) -x c++ -fsyntax-only - 2>/dev/null; then \
 	    echo "FAIL  check-poison: glibc's wcslen compiles in win32 C++"; exit 1; \
 	else echo "ok    check-poison: glibc's wide functions do not compile in win32 C++"; fi
+	@printf 'unsigned long f(const unsigned short* s) { unsigned long n = 0; while (s[n]) n++; return n; }\n' \
+	    | $(CXX) -std=c++17 -O2 $(W32FLAGS) -x c++ -c -o build/check-wcslen.o - \
+	    && if nm -u build/check-wcslen.o | grep -q wcslen; then echo "FAIL  check-poison: a 16-bit length loop compiles to the libc's wcslen"; rm -f build/check-wcslen.o; exit 1; \
+	    else echo "ok    check-poison: a 16-bit length loop stays a loop (no libc wcslen)"; rm -f build/check-wcslen.o; fi
 
 -include $(patsubst build/tests/%,$(O)/tests/toolkit/%.d,$(TOOLKIT_TESTS)) $(patsubst build/tests/w32/%,$(O)/tests/w32/%.d,$(W32_TESTS))
 .PHONY: tests w32test check check-poison

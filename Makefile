@@ -53,7 +53,9 @@ LDLIBS    = $(shell pkg-config --libs $(PKGS)) $(shell pkg-config --libs sqlite3
 # because WCHAR must be the same type in every unit that shares the win32 ABI (the vendored C, which includes no header of
 # ours, the shim, flxp, the applications, the tests), and the headers test only whether it is defined.
 WINE_DIR  = wux/vendor/wine
-W32FLAGS  = -fshort-wchar -D__WINESRC__ -DWINE_UNICODE_NATIVE -DDECLSPEC_IMPORT= -DDECLSPEC_HIDDEN= -include wux/w32/include/flxp_crt.h \
+# -fno-builtin-wcslen: clang 21 (FreeBSD 15.2) turns a loop counting 16-bit units up to a zero, flxp_wcslen's and the
+# vendored C's, into a call of the libc's wcslen, whose wchar_t is 32 bits there (-fshort-wchar does not change the libc)
+W32FLAGS  = -fshort-wchar -fno-builtin-wcslen -D__WINESRC__ -DWINE_UNICODE_NATIVE -DDECLSPEC_IMPORT= -DDECLSPEC_HIDDEN= -include wux/w32/include/flxp_crt.h \
             -Iwux/w32/include -I$(WINE_DIR)/include -I$(WINE_DIR)/comctl32 -I$(WINE_DIR)/user32 -I$(WINE_DIR)/uxtheme
 CFLAGS    = -g -O1 -std=gnu11 -Wall -Wno-unused -Wno-missing-braces -Wno-incompatible-pointer-types -Werror=implicit-function-declaration -MMD -MP $(W32FLAGS)
 W32CXX    = $(CXX) $(CXXFLAGS) $(W32FLAGS) -Wno-missing-field-initializers
