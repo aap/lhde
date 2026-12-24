@@ -38,7 +38,7 @@ bad() { echo "FAIL $*"; fails=$((fails + 1)); }
 now() { echo $(( $(date +%s%N) / 1000000 )); }
 listed() { grep -q '^list: ' $T/out; }
 title_is() { [ "$(xdotool getwindowname $W 2>/dev/null)" = "$1" ]; }
-nwin() { xdotool search --onlyvisible --name '' 2>/dev/null | wc -l; }
+nwin() { xdotool search --onlyvisible --name '.*' 2>/dev/null | wc -l; }
 # the Bookmarks menu's entry N from the end (1: the last, "local"; 2: "stuckmark")
 bookmark() {
     xdotool key alt+b; sleep .4

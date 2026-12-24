@@ -14,7 +14,7 @@ T=$(mktemp -d)
 if [ -n "$NEWFILES_KEEP" ]; then trap 'echo "kept $T"' EXIT; else trap 'rm -rf "$T"' EXIT; fi
 mkdir -p $T/home/.config/lhde $T/top/dir
 echo old > $T/top/dir/stale.txt
-touch -d '2020-01-01' $T/top/dir/stale.txt
+touch -t 202001010000 $T/top/dir/stale.txt
 VIEWS=$T/home/.local/state/lhde/flxp-views
 export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local/share XDG_STATE_HOME=$T/home/.local/state \
        XDG_CACHE_HOME=$T/home/.cache DISPLAY=$D FLXP_TRACE_NEW=1 TMPDIR=$T

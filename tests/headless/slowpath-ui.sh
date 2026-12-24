@@ -198,7 +198,7 @@ hang() {
     else bad "hang: the title is \"$(xdotool getwindowname $W 2>/dev/null)\" 3 s after Return, not \"stuck\""; fi
     sleep .5
     grep -q "^list: $STUCK of $STUCK" $T/out && bad "hang: \"stuck\" listed while its server does not answer"
-    nwin() { xdotool search --onlyvisible --name '' 2>/dev/null | wc -l; }   # (flxp's windows: the display is the test's)
+    nwin() { xdotool search --onlyvisible --name '.*' 2>/dev/null | wc -l; }   # (flxp's windows: the display is the test's)
     w0=$(nwin)
     more() { [ "$(nwin)" -gt "$w0" ]; }
     xdotool key alt+f
