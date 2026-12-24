@@ -6,7 +6,8 @@
 # taken across each flip (with the pack's images); the minimized state and the mode it restores
 # (luxshell-state.ini [sidebar] restore: pinned here) survive a luxshell restart; with [sidebar] animate = 1 both bars slide
 # (screenshots over 200 ms differ, the taskbar's width passes between its two values). luxwm and luxshell on Xvfb with a
-# scratch HOME (LHDE_WINDOWS, when set, gives the pack its images). Needs Xvfb, xdotool, xprop, xwininfo, xwd and ImageMagick.
+# scratch HOME (LHDE_WINDOWS, when set, gives the pack its images) and an empty hardware tree (LHDE_HW_FAKE: no battery, whose
+# charging animation on a laptop would change the power tile between any two screenshots). Needs Xvfb, xdotool, xprop, xwininfo, xwd and ImageMagick.
 # Usage: tests/headless/sidebar.sh [:DISPLAY]
 D=${1:-:81}
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -14,9 +15,10 @@ for t in Xvfb xdotool xprop xwininfo xwd magick; do command -v $t >/dev/null 2>&
 [ -x "$R/build/bin/luxshell" ] && [ -x "$R/build/bin/luxwm" ] || { echo "skip: luxwm or luxshell is not built"; exit 0; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-mkdir -p $T/home/.config/lhde
+mkdir -p $T/home/.config/lhde $T/hw
 export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local/share XDG_STATE_HOME=$T/home/.local/state \
-       XDG_CACHE_HOME=$T/home/.cache DISPLAY=$D PATH="$R/build/bin:$PATH" LHSHELL_COMPOSITION=0 LHSHELL_WALLPAPER=0 LHSHELL_TASKBAR=avalon
+       XDG_CACHE_HOME=$T/home/.cache DISPLAY=$D PATH="$R/build/bin:$PATH" LHSHELL_COMPOSITION=0 LHSHELL_WALLPAPER=0 LHSHELL_TASKBAR=avalon \
+       LHDE_HW_FAKE=$T/hw LHDE_HW_SYSTEM=linux
 unset DBUS_SESSION_BUS_ADDRESS
 . "$(dirname "$0")/wait.sh"
 SW=1024
