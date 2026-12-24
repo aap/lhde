@@ -38,8 +38,9 @@ wm_up() { xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'
 wait_for 20 wm_up || echo "note: luxwm did not announce itself"
 xdotool mousemove 300 300
 (while :; do xwd -root -silent > /dev/null 2>&1; done) & PB=$!
-# the start-up's replies are many and not the point: the delay from 0.8 s on, the ticks from 1 s (the window managed by then)
-LD_PRELOAD=$SHIM XCALLS_LOG=$T/x.log XCALLS_DELAY_MS=5 XCALLS_DELAY_AFTER=800 "$B" 150 > $T/out.log 2>&1 & PT=$!
+# the start-up's replies are many and not the point: the delay from 1.8 s on, the ticks from 2 s (the window managed by then:
+# on soma, a T460, luxwm's configure and focus reached it 1.1 s after the start, and their handling asked the server 4 times)
+LD_PRELOAD=$SHIM XCALLS_LOG=$T/x.log XCALLS_DELAY_MS=5 XCALLS_DELAY_AFTER=1800 "$B" 150 > $T/out.log 2>&1 & PT=$!
 wait_for 30 grep -q '^done' $T/out.log || fail "timertick did not finish its 150 ticks ($(grep -c '^tick' $T/out.log) seen)"
 kill $PB 2>/dev/null; wait $PB 2>/dev/null
 # the intervals: every tick's GetTickCount

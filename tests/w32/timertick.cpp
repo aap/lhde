@@ -1,4 +1,4 @@
-// A window that, a second after it opened, scrolls itself a step every 16 ms timer tick, as mupf's autoscroll does: ScrollWindowEx by 8 pixels and a
+// A window that, two seconds after it opened, scrolls itself a step every 16 ms timer tick, as mupf's autoscroll does: ScrollWindowEx by 8 pixels and a
 // paint of the strip it uncovers (rows numbered in the content, so each band is its own grey). Each tick is printed with
 // its GetTickCount and GetMessagePos ("tick 12345 400,300"), flushed; after the given number of ticks (default 150) it
 // prints "done" and quits. tests/headless/timerbusy.sh runs it under a busy X server and counts its round trips.
@@ -55,7 +55,7 @@ int main(int argc, char** argv)
                              nullptr, nullptr);
     if (!w) { fprintf(stderr, "timertick: no window\n"); return 1; }
     UpdateWindow(w);
-    SetTimer(w, 2, 1000, nullptr);
+    SetTimer(w, 2, 2000, nullptr);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
     return 0;
