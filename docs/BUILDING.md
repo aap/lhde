@@ -130,8 +130,10 @@ luxshot) and the catalogue's `tests/catalogue.sh` through `getextattr` / `setext
 getfattr and setfattr do not exist there); catalogue.sh reads its databases with the `sqlite3` shell where python3 has no
 sqlite3 module (`py312-sqlite3` is a package of its own); thumbstest's thumbnailer entries use `/usr/local/share/mime`;
 `slowfs.so` wraps the extattr_* calls and answers statfs with `f_fstypename` "nfs", and slowpath.sh passes with the same
-bounds. liblhcat's tag query is timed a second time when the first misses its 50 ms: on ZFS the first one reads back the
-database the test has just written (37-105 ms of system time on a ThinkPad T460, 3.4 ms the second time).
+bounds. liblhcat's tag, name and indexed regular-expression queries are timed a second time when the first misses its bound
+(50 ms, 100 ms): on ZFS the first one reads back the database the test has just written (37-105 ms of system time on a
+ThinkPad T460 for the tag, 3.4 ms the second time; 122 ms and 57 ms for a rare part of a name). The 2,000,000-line import
+takes 34 s there (12 s on Linux on a desktop), under its 45 s.
 What skips there and why: swatchtest without a `DISPLAY`; thumbstest's peak RSS checks (no `/proc/self/clear_refs`;
 thumbsmem.sh samples a peak with ps on both systems); luxwm's frame regression and ut-dump without the frame sets'
 styles (a tree with the free pack only); fileops_test's moves between two file systems when its scratch directories share
@@ -285,7 +287,7 @@ with Pillow: import-du, index and a second index reading nothing, find by tag, d
 tag / unset with the journal, deferred writes and commit, a file changed before the write-back, duplicate and retried
 operation ids, offline edits against one revision, both authorities, a move and a duplicate as relations, an interrupted and a
 killed scan, an unreadable directory, thumbnails through flxp-thumb, an offline root; then `build/liblhcat/tests/cat`: the
-values as flxp stores them, the picture headers, sha256, a 2,000,000-line listing imported in under 30 s and a tag query on it
+values as flxp stores them, the picture headers, sha256, a 2,000,000-line listing imported in under 45 s and a tag query on it
 in under 50 ms; `build/tests/cattest` in tests/check.sh: flxp's writes in the journal, a catalogued folder's attributes
 read from the catalogue), luxshell builds and its
 Lua parses (`luac -p`), its tray items, the power tile and the Classic Tray tile hosting them work over that layer with a
