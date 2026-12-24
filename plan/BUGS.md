@@ -181,6 +181,8 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   relinks as root: soma's ~/src/lhde had 119 root-owned objects and the next gmake failed (EPERM). Install could refuse instead.
 - 2026-12-24 headless/activation.sh fails on soma under aerovision in 3 runs of 4 ("luxwm painted the frame before the header
   said it follows", switch 2 or 4; jade4074 and slate4074 pass): likely lhnav's header past ACTIVE_WAIT_MS (200) there (check).
+- 2026-12-24 headless/measure.sh failed once in soma's full gmake check (no luxwm or picom row: their DISPLAY not found in
+  `procstat -e -a`, the X server found by its arguments) and passed in 7 runs alone, under gmake too; not reproduced.
 
 ## Tests
 - 2026-11-14 The headless tests' luxshell runs `pactl subscribe`, which autospawns pulseaudio where it is installed but not running:
