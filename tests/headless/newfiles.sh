@@ -46,7 +46,8 @@ echo new > $T/top/dir/fresh.txt
 into
 if [ "$(last)" = "fresh.txt" ]; then ok "next visit: fresh.txt new"; else bad "next visit: new: [$(last)]"; fi
 # the Details view's name in bold: more ink in fresh.txt's name than in stale.txt's (as long), the window's last two rows
-# of text in the Name column (the list at the left: no places pane)
+# of text in the Name column above the status bar (the list at the left: no places pane; the status bar's "2 objects" is at
+# the window's bottom, 400 rows, and as dark as a name where DejaVu Sans stands in for Tahoma)
 if python3 -c 'import PIL' 2>/dev/null && command -v import >/dev/null 2>&1; then
     sleep .5
     import -window root $T/shot.png 2>/dev/null
@@ -55,7 +56,7 @@ import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert('L')
 x0, x1 = 16, 120
-dark = [sum(1 for x in range(x0, x1) if im.getpixel((x, y)) < 110) for y in range(0, 400)]
+dark = [sum(1 for x in range(x0, x1) if im.getpixel((x, y)) < 110) for y in range(0, 340)]
 bands, cur = [], None
 for y, d in enumerate(dark):
     if d and cur is None: cur = [y, 0]
