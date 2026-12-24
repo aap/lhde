@@ -480,6 +480,29 @@ console only: `service lightdm stop` (from a text console or ssh; it ends the gr
 `sysrc lightdm_enable=NO`, so it does not start at boot. A user who logs in for the first time gets the system tree's themes:
 `pw useradd -n guest -m -G video -s /bin/sh && passwd guest` makes one to try the out-of-the-box session with.
 
+### GhostBSD
+
+GhostBSD is FreeBSD with a MATE desktop, its own installer and its own package repository (`pkg.ghostbsd.org`, in
+`/usr/local/etc/pkg/repos/GhostBSD.conf`), built from the same ports, so the packages have FreeBSD's names and the FreeBSD
+section above applies as it is: `freebsd-version` first, since lhde needs FreeBSD 15's inotify(2) and renameat2. GhostBSD 26.1
+is FreeBSD 15.0 and 26.2 is 15.1; the 25.x releases are 14-STABLE, where lhde does not build. A MATE install has Xorg's
+libraries, dbus, cairo, pango, LightDM with slick-greeter and the services enabled already, so the same `pkg install` line only
+adds what is missing (the build tools, mupdf, picom, the X test tools). Since 26.1 the X server is XLibre rather than X.Org;
+`xorg-vfbserver` and `xephyr`, the test servers, are X.Org's packages, and whether GhostBSD's repository carries them or
+XLibre counterparts is not verified. The user's login shell is fish by default; the commands here are written for sh, and fish
+(3.1 and later) takes the `VAR=value command` form as well.
+
+The session needs the system install (`PREFIX=/usr/local gmake install` as root, as in soma's recipe above): it puts
+`/usr/local/share/xsessions/lhde.desktop` (`Exec=/usr/local/bin/lhde-session xsession`) where GhostBSD's LightDM already
+looks, and slick-greeter lists "lhde" in its session menu beside MATE and remembers each user's choice; nothing in
+`lightdm.conf` changes (its `user-session` stays MATE for users who never choose). A `PREFIX=~/.local` install is not seen by
+the display manager. The Windows files come from the user's `lhde-import` or root's system tree, as on FreeBSD.
+
+Not verified, since no GhostBSD machine was at hand when this was written: the package names on GhostBSD's repository (Xvfb,
+Xephyr and xdotool in particular), that slick-greeter shows the entry with no further configuration, that MATE's own daemons
+(mate-settings-daemon, the polkit agent) staying out of an lhde session leaves nothing missing, and the hardware items on a
+ThinkPad T14 gen 1 (its backlight needs drm-kmod's `i915kms` or `amdgpu` loaded and the user in `video`, as above).
+
 ### NixOS
 
 The flake in the repository root builds lhde (`nix build`), and its NixOS module installs it for every user as above: the
