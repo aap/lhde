@@ -146,6 +146,9 @@ Default Programs and Folder Options' File Types, FileManager1's ShowItems throug
 luxpad's text through font linking and fontconfig's faces (DejaVu has ж and 😀), luxview, Alt+Tab's switcher, a message
 box with Close alone, `lhde-hw`'s battery, backlight and volume. The headless scripts keep to what both systems' tools
 take: `xdotool search --name '.*'`, not `''` (FreeBSD's regcomp refuses an empty pattern); `touch -t`, not `touch -d DATE`;
+`paste -sd'|' -` with its `-` (FreeBSD's paste reads no standard input without it) and `tr -d '\n'` for no delimiter; `ps`
+with one `-o` a column (FreeBSD's takes the rest of `pid=,args=` as the first column's header); a laptop's battery kept out
+of screenshots compared for stillness (`LHDE_HW_FAKE`: its charging animation changes the power tile);
 a process's peak RSS from `procstat -r` where there is no `/proc`; luxview.sh runs luxview with `MALLOC_CONF` set for
 FreeBSD's jemalloc (one arena, freed pages returned at once; glibc ignores it), whose default arenas hold back enough
 freed memory to pass its peak RSS limit. What differs, all behind `liblhde/compat.h` (one header, the only place that knows the system),
@@ -167,7 +170,10 @@ freed memory to pass its peak RSS limit. What differs, all behind `liblhde/compa
 - In C, FreeBSD's headers type `wchar_t` as `int` whatever `-fshort-wchar` says; `flxp_crt.h` types it as the compiler's
   16-bit one for the win32 code. In C++, libc++ runs `std::find` over 16-bit types, `u16string::find` and
   `char_traits<wchar_t>` through the wide-string builtins, which would call the libc's 32-bit `wmemchr`, `wmemcmp` and
-  `wcslen`; `flxp_crt.h` makes them 16-bit loops.
+  `wcslen`; `flxp_crt.h` makes them 16-bit loops. The other way round, clang 21 (FreeBSD 15.2's) turns a loop counting
+  16-bit units up to a zero into a call of the libc's `wcslen`, so the win32 code is built with `-fno-builtin-wcslen`
+  (`W32FLAGS`), and `make check-poison` fails if such a loop still compiles to that call. Flags are not dependencies:
+  after a change of `W32FLAGS`, `touch wux/w32/include/flxp_crt.h` rebuilds the win32 code.
 - No mingw windres package: a `.res` whose `.rc` looks newer (a checkout's times) is kept as checked in, with a warning.
 - The hardware (the power tile, the Volume, Brightness and Touchpad items of luxshell and flxp-taskbar, `lhde-hw`) is
   liblhde's layer's FreeBSD back end (`liblhde/hw_freebsd.c`, docs/APPLICATIONS.md "Hardware"): the battery from the

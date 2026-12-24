@@ -177,8 +177,10 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   GET_BST on /dev/acpi, group operator, would give them).
 - 2026-11-14 FreeBSD 15's inotify may give no IN_ATTRIB for a watched folder's entries, so changed attribute columns wait for F5;
   a per-file watch or a ctime poll of the shown rows (check).
-- 2026-12-13 tools/lhde-measure's FreeBSD side (ps -o time,rss,nvcsw,nivcsw; procstat -e -a for DISPLAY) is written, not run: run
-  `tests/headless/measure.sh` on soma.
+- 2026-12-24 `sudo gmake install` in a tree built for another PREFIX rebuilds flxp/shell/config.o (DATADIR is compiled in) and
+  relinks as root: soma's ~/src/lhde had 119 root-owned objects and the next gmake failed (EPERM). Install could refuse instead.
+- 2026-12-24 headless/activation.sh fails on soma under aerovision in 3 runs of 4 ("luxwm painted the frame before the header
+  said it follows", switch 2 or 4; jade4074 and slate4074 pass): likely lhnav's header past ACTIVE_WAIT_MS (200) there (check).
 
 ## Tests
 - 2026-11-14 The headless tests' luxshell runs `pactl subscribe`, which autospawns pulseaudio where it is installed but not running:
@@ -199,4 +201,3 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
 - 2026-11-14 Publish the free pack: a GitHub release tagged `resources` with lhde-resources-free-3.zip (FREE_PACK_URL's default,
   FREE_PACK_SHA256 its hash).
 - 2026-11-16 tests: headless/menus.sh failed once in a full make check while two other builds ran on the machine (which check: not in the kept tail of the log; passed four times alone afterwards): likely a timing window in the desktop-submenu case (hover delays under load).
-- 2026-11-17 FreeBSD (soma): tests/headless/timerbusy.sh sees 4 X replies waited for during 149 ticks (one XQueryPointer) where Linux sees 0, and mupf.sh's "the outline's entries" check gets an empty tree although MUPF_TRACE shows both tocentry lines: both after the presentation rework (8c43b88); find the FreeBSD-only reply and the tree timing.
