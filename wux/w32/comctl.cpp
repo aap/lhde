@@ -160,7 +160,7 @@ static int format_picture(const SYSTEMTIME* st, const char* pic, std::string& ou
         case 'H': snprintf(buf, sizeof buf, n == 1 ? "%d" : "%02d", st->wHour); break;
         case 'm': snprintf(buf, sizeof buf, n == 1 ? "%d" : "%02d", st->wMinute); break;
         case 's': snprintf(buf, sizeof buf, n == 1 ? "%d" : "%02d", st->wSecond); break;
-        case 't': snprintf(buf, sizeof buf, n == 1 ? "%c" : "%s", st->wHour < 12 ? 'A' : 'P'); if (n > 1) snprintf(buf, sizeof buf, "%s", st->wHour < 12 ? "AM" : "PM"); break;
+        case 't': snprintf(buf, sizeof buf, "%s", n == 1 ? (st->wHour < 12 ? "A" : "P") : (st->wHour < 12 ? "AM" : "PM")); break;
         case '\'': { size_t j = i + 1; while (pic[j] && pic[j] != '\'') out += pic[j++]; i = j + (pic[j] ? 1 : 0); continue; }
         default: out.append(n, c); break;
         }
