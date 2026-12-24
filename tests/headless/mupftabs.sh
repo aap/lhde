@@ -79,7 +79,7 @@ else
         bad "the tabs: $(last tabs)"
     traced "^opened 1 pages Markdown" && bad "the second document opened before its tab was shown" || ok "the second tab waits to be shown"
     key F4; wait_for 10 traced "^tocitem 1 "
-    check "the pane: test.pdf's outline" "Chapter One|Chapter Two" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|')"
+    check "the pane: test.pdf's outline" "Chapter One|Chapter Two" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|' -)"
     # Ctrl+Tab: the second tab, its document opened, the title, the page part and the pane its
     n=$(grep -c '^tocitem' $T/out.log)
     key ctrl+Tab; wait_for 10 title_is "Release Notes - mupf"
@@ -90,7 +90,7 @@ else
     check "the page part follows" "Page 1 of 1" "$(last status | cut -d'|' -f2)"
     more() { [ "$(grep -c '^tocitem' $T/out.log)" -gt "$n" ]; }
     wait_for 5 more
-    check "the pane follows: the headings" "Release Notes|Changes" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|')"
+    check "the pane follows: the headings" "Release Notes|Changes" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|' -)"
     last tabs | grep -q "^1 .* test.pdf | 2 .* active Release Notes close " && ok "the bar: the second tab active, labelled with the H1" || bad "the bar: $(last tabs)"
     key ctrl+shift+Tab; wait_for 10 title_is "test.pdf - mupf"
     check "Ctrl+Shift+Tab: back to test.pdf" "test.pdf - mupf" "$(last title)"

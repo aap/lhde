@@ -285,7 +285,7 @@ else
     traced "^toc located 1 Details" && ok "Ctrl+Shift+L: Details located" || bad "Ctrl+Shift+L located nothing"
     traced "^tocitem 1 .* Details$" && ok "its row shown" || bad "Details' row not shown"
     check "nothing left to locate" off "$(last locate)"
-    check "the layout buttons greyed" "-----" "$(last layoutbar | tr ' ' '\n' | sed 's/^[0-9]*,[0-9]*//' | paste -sd '')"
+    check "the layout buttons greyed" "-----" "$(last layoutbar | tr ' ' '\n' | sed 's/^[0-9]*,[0-9]*//' | tr -d '\n')"
     timeout 10 xdotool windowactivate --sync $W 2>/dev/null; xdotool key alt+F4
     for i in $(seq 100); do kill -0 $P 2>/dev/null || break; sleep .1; done
     kill -0 $P 2>/dev/null && { kill $P; bad "outline.md: mupf did not exit"; }

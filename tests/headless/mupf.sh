@@ -155,7 +155,7 @@ else
     key F4
     wait_for 10 traced "^tocitem 0 "
     check "F4: the pane shown" "shown" "$(last contents)"
-    check "the outline's entries" "Chapter One|Chapter Two" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|')"
+    check "the outline's entries" "Chapter One|Chapter Two" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|' -)"
     set -- $(grep '^tocitem 0 ' $T/out.log | tail -1)
     if [ -n "$3" ]; then
         xdotool mousemove $3 $4 click 1
@@ -254,7 +254,7 @@ run $T/docs/nested.pdf
 if [ -n "$W" ]; then
     wait_for 10 traced "^shown 1:"; sleep .3
     traced "^tocitem 2 " || { key F4; wait_for 10 traced "^tocitem 2 "; }
-    check "the closed branch: the chapters' rows alone" "Chapter One|Chapter Two" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|')"
+    check "the closed branch: the chapters' rows alone" "Chapter One|Chapter Two" "$(grep '^tocitem' $T/out.log | tail -2 | cut -d' ' -f5- | paste -sd'|' -)"
     wait_for 5 traced "^toc follows 1 Section One.One (shown 0 Chapter One)"
     traced "^toc follows 1 Section One.One (shown 0 Chapter One)" && ok "page 1: the section, shown by its chapter's row" ||
         bad "page 1: no follow to Chapter One's row ($(last 'toc follows'))"
@@ -274,7 +274,7 @@ if [ -n "$W" ]; then
     traced "^tocitem 1 .* Section One.One$" && ok "its row shown" || bad "the section's row not shown"
     check "nothing left to locate" off "$(last locate)"
     # the layouts' keys
-    marks() { last layoutbar | tr ' ' '\n' | sed 's/^[0-9]*,[0-9]*//; s/^$/./' | paste -sd ''; }
+    marks() { last layoutbar | tr ' ' '\n' | sed 's/^[0-9]*,[0-9]*//; s/^$/./' | tr -d '\n'; }
     marks_are() { [ "$(marks)" = "$1" ]; }
     key ctrl+6; wait_for 5 marks_are "*...-"; check "Ctrl+6: Single Page" "*...-" "$(marks)"
     key ctrl+8; wait_for 5 marks_are "..*.."; check "Ctrl+8: Facing (the cover page enabled)" "..*.." "$(marks)"
