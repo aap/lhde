@@ -315,16 +315,18 @@ slate4074, jade4074, the luna and basic* themes, classic) keep `_LHWM_COMPOSITED
 
 ## Without luxwm
 
-The header continues luxwm's frame, so a client decides from the window manager, not from the theme alone: luxwm runs when the
-root's `_NET_SUPPORTING_WM_CHECK` names a window whose own `_NET_SUPPORTING_WM_CHECK` names itself and whose `_NET_WM_NAME` is
-`lhwm` (EWMH; luxwm writes it with its NUL, `"lhwm\0"`). Under another window manager or none, the other caption shows the
-title and nobody paints a plate, so flxp (the Explorer and the file dialog, `browser::want_longhorn`) draws:
+The header continues luxwm's frame. luxwm runs when the root's `_NET_SUPPORTING_WM_CHECK` names a window whose own
+`_NET_SUPPORTING_WM_CHECK` names itself and whose `_NET_WM_NAME` is `lhwm` (EWMH; luxwm writes it with its NUL, `"lhwm\0"`).
+Which look a client has is the theme's under any window manager (flxp.ini's `look` overrides it, docs/SETTINGS.md); under
+another window manager, or none, the other caption shows the title and nobody paints a plate, so flxp (the Explorer, the file
+dialog and the applications' header, `browser::want_longhorn`) draws:
 
-- `Explorer.chrome = auto`: the XP chrome (toolbar and Address bar);
+- `Explorer.chrome = auto`: the XP chrome (toolbar and Address bar); the Longhorn header when luxwm comes;
 - `longhorn` with the 4051 / 4074 header: the header at its Small size (back and forward, the breadcrumb, the search and
   favourites buttons; no title row), opaque, under the other window manager's caption; the chosen size returns with luxwm;
-- `longhorn` with the vision header (`Explorer.navbar = vision`): the XP chrome, since its title and caption buttons are
-  luxwm's deco rows (CLIENT_CAPTION).
+- `longhorn` with the vision header (`Explorer.navbar = vision`): the header without luxwm's deco rows (no title, no caption
+  buttons: its rows start at the orb row, or where the orb hangs above it), opaque on the theme's navigation bar or a drawn
+  gradient, under the other caption; `_LHWM_FRAME_METRICS` left on the root by an earlier luxwm is not read then.
 
 flxp watches `_NET_SUPPORTING_WM_CHECK` and decides again 0.7 s after it changes (a luxwm restart deletes and rewrites it),
 and asks every 2 s while luxwm is believed to run: a luxwm that is killed or crashes leaves the property naming a window that

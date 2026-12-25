@@ -73,11 +73,14 @@ start_icon = windows            ; the picture in place of the Windows flag (sect
                                 ; | linux | freebsd | auto | file:PACK/PATH | a path | an icon key
 
 [Explorer]
-chrome   = longhorn             ; auto | xp | longhorn: the Explorer's own look (without luxwm: CLIENT-PROTOCOL "Without luxwm")
+chrome   = longhorn             ; auto | xp | longhorn: the Explorer's own look, under any window manager (CLIENT-PROTOCOL
+                                ; "Without luxwm"); auto = longhorn while luxwm runs; flxp.ini's look overrides (docs/SETTINGS.md)
 navbar   = 4074                 ; 4051 | 4074 | vision | none (later 5048, 5112): a layout family
 navbar_preset = medium          ; family-specific size: 4074 small|medium|large|xlarge; vision small|big
 taskpane = top                  ; top | bottom: where flxp's Longhorn task band goes, under the command bar (4051) or under the
                                 ; list (mirrored; basic/aero 5048 and 5112: close to Vista's details pane, a choice, not the builds')
+look     = auto                 ; auto | xp | xpx: auto = chrome's look; xpx = the XP-extended look (a vision look: XP's chrome
+                                ; with the places pane, the details pane and the Longhorn views; docs/USAGE.md), for XP-era styles
 
 [Desktop]
 wallpaper = 4074/Bliss          ; wallpapers/; none = colour only

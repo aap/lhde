@@ -2087,11 +2087,14 @@ void vision_metrics()
     if (!g_v.nav) return;
     lhnav_metrics lm = g_v.base;
     long m[19] = {};
-    int n = FlxpGetRootCardinals("_LHWM_FRAME_METRICS", m, 19);
+    // (a luxwm that ran before another window manager leaves its numbers on the root: not read then)
+    int n = lhwm_running() ? FlxpGetRootCardinals("_LHWM_FRAME_METRICS", m, 19) : 0;
     bool max = zoomed();
     if (!lm.icon_dir[0]) snprintf(lm.icon_dir, sizeof lm.icon_dir, "%s", shell::longhorn_resources().c_str());
     long cap = n > 0 ? m[0] : 27;
-    lm.border_t = n > 13 ? (int)m[max ? 13 : 12] : n > 0 ? 0 : lm.deco_h;   // no luxwm: under an ordinary caption
+    // no luxwm (another window manager's caption above us, no deco rows of ours): the header starts at the orb row, or
+    // where the orb hangs above it (orb_dy < 0), and has no title (the other caption shows it)
+    lm.border_t = n > 13 ? (int)m[max ? 13 : 12] : n > 0 ? 0 : lm.deco_h + (lm.orb.dy < 0 ? lm.orb.dy : 0);
     lm.border_l = max ? 0 : n > 1 ? (int)m[1] : 0;
     if (n > 18 && m[18] > 0) lm.deco_h = (int)m[18];
     else if (n > 0) lm.deco_h = (int)(max && n > 8 ? m[8] : cap);
@@ -2119,7 +2122,7 @@ void vision_metrics()
         if (px) lhnav_set_icon(g_v.nav, b.t.dropdown ? "views" : "newfolder", px, b.img.w, b.img.h);
     }
     lhnav_set_frame_state(g_v.nav, g_active, max);
-    lhnav_set_title(g_v.nav, g_show[SHOW_TITLE] ? g_title.c_str() : nullptr);
+    lhnav_set_title(g_v.nav, g_show[SHOW_TITLE] && n > 0 ? g_title.c_str() : nullptr);
     std::vector<const char*> segs;
     for (const Seg& c : g_crumbs) segs.push_back(c.name.c_str());
     lhnav_set_path(g_v.nav, segs.data(), (int)segs.size());
@@ -3167,7 +3170,8 @@ void set_active(bool active)
         // the navigation bar's variant and the title colours change now; luxwm's
         // pixmap variant is published before the activation (re-read on the paint)
         g_pix_stale = true;
-        if (vision() && g_wnd) vision_metrics();
+        // (lhnav_set_path in vision_metrics drops the segments' places: laid out again)
+        if (vision() && g_wnd) { vision_metrics(); vision_layout(); }
         if (g_wnd) InvalidateRect(g_wnd, nullptr, TRUE);
     }
     publish_drawn();
@@ -3413,8 +3417,7 @@ bool tool_rect(int id, RECT* screen)
 
 bool frame_auto()
 {
-    std::string fr = shell::theme_chrome();
-    return fr != "xp" && fr != "longhorn";
+    return shell::explorer_look() == "auto";
 }
 
 static int g_wm = -1;   // lhwm_running's answer: -1 not asked yet
@@ -3430,23 +3433,18 @@ bool lhwm_running(bool refresh)
 
 bool want_longhorn(std::string* why)
 {
-    // the session theme's Explorer.chrome (navbar none: xp)
-    std::string fr = shell::theme_chrome();
-    const shell::SessionTheme& st = shell::session_theme();
+    // the look (shell::explorer_look): flxp.ini's look, the theme's Explorer.look, else its Explorer.chrome (navbar
+    // none: xp). The Longhorn look is the theme's under any window manager: without luxwm the header is drawn inside the
+    // client area under the other caption, at the Small size and without the title row (the vision header too: its
+    // title and caption buttons are luxwm's deco rows, which the other caption replaces)
+    std::string src;
+    std::string look = shell::explorer_look(&src);
     bool lhwm = lhwm_running();
-    if (fr == "xp" || fr == "longhorn") {
-        // the vision header's title and caption buttons live in luxwm's frame (CLIENT_CAPTION): under another window
-        // manager, or none, it has no frame to extend, so the XP chrome
-        bool vision_alone = fr == "longhorn" && !lhwm && st.value("Explorer.navbar") == "vision";
-        if (why) {
-            *why = "session theme " + st.name + ": Explorer.chrome=" + st.value("Explorer.chrome") +
-                   (st.value("Explorer.navbar") == "none" ? ", Explorer.navbar=none" : "") +
-                   (vision_alone ? ", but the vision header needs luxwm (window manager: " + wm_label() + ")" :
-                    fr == "longhorn" && !lhwm ? ", the header without its title row under " + wm_label() : "");
-        }
-        return fr == "longhorn" && !vision_alone;
+    if (look != "auto") {
+        if (why) *why = src + (look == "longhorn" && !lhwm ? ", the header without its title row under " + wm_label() : "");
+        return look == "longhorn";
     }
-    if (why) *why = lhwm ? "chrome auto, luxwm runs" : "chrome auto, no luxwm on this display (" + wm_label() + ")";
+    if (why) *why = src + (lhwm ? ", luxwm runs" : ", no luxwm on this display (" + wm_label() + ")");
     return lhwm;
 }
 
