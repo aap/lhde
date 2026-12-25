@@ -410,8 +410,9 @@ void summarize(HWND dlg)
         s = "Selected: " + std::to_string(files) + " files, " + nat::human(bytes) + " (new to your Windows folder: " + nat::human(nb) + ").";
         if (!themes.empty()) {
             s += " " + std::to_string(themes.size()) + " theme" + (themes.size() == 1 ? "" : "s") + " made available or more complete: ";
-            for (size_t i = 0; i < themes.size(); i++) s += (i ? ", " : "") + themes[i];
-            s += ".";
+            size_t shown = std::min<size_t>(themes.size(), 6);   // the rest counted: the label has three lines
+            for (size_t i = 0; i < shown; i++) s += (i ? ", " : "") + themes[i];
+            s += shown < themes.size() ? " and " + std::to_string(themes.size() - shown) + " more." : ".";
         }
     }
     set_text(dlg, IDC_CONTENTS_SUM, s);

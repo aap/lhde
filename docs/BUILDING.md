@@ -328,8 +328,13 @@ lhde's files live in three places that never mix (docs/LAYOUT.md "The three tree
                                wallpapers}, local/ (dropped in), generated/ (derived PNGs: delete freely), index/ (symlinks)
     ~/.config/lhde/            the user's files: settings.ini, themes/, and any shipped file overridden under its own name
 
-The art comes from the user's own files, imported once (docs/USAGE.md "Getting the Windows resources"). Three ways to a
-clean Windows tree (each deletes it first, asking; `CLEAN=1` without asking):
+The art comes from the user's own files, imported once (docs/USAGE.md "Getting the Windows resources"). **The easy way is the
+Install Windows Files wizard**, `luximport` (Display Properties > Appearance > Install...; docs/USAGE.md "Installing Windows
+files"): choose a disc image, a pack or a style, see what it holds and which themes it completes, tick what to install, and
+it runs `lhde-import` for you; it also downloads the free pack and removes what you no longer want. The two packs a user
+carries between machines are one command each (below): `lhde-pack --free` and `lhde-pack --everything`.
+
+Three ways to a clean Windows tree from the command line (each deletes it first, asking; `CLEAN=1` without asking):
 
 | make target | imports | gives |
 | --- | --- | --- |
@@ -346,8 +351,22 @@ pack directory works too). By hand:
     tools/lhde-import --style FILE NAME                     a style dropped in (RealAero: realaero)
     tools/lhde-import --styles DIR [-n]                     every style of a downloaded folder (installers unpacked, not run)
     tools/lhde-import --regenerate                          generated/ made again from the imported files
-    tools/lhde-import --list                                what is there
+    tools/lhde-import --inspect FILE [--json]               what FILE holds and which themes it would complete (nothing written)
+    tools/lhde-import --list [--json]                       what is there
+    tools/lhde-import --remove SOURCE | style:NAME          one source or style out of the tree
+    tools/lhde-import --fetch-free                          the free pack downloaded, checked and imported
     tools/lhde-import --clean [--yes]                       the Windows tree deleted (asks first)
+
+### Your own pack: lhde-pack --everything
+Your Windows tree as one pack, for your other machines (the laptop that has no ISOs): `tools/lhde-pack --everything [DIR]`
+(DIR: the tree, default `$LHDE_WINDOWS`, else `~/.local/share/lhde-windows`) packs every source of it (every build's files,
+the free sources too when the tree has them) and its `local/` (styles imported by hand such as RealAero, their `Shell/` and
+wallpapers, icon packs) as `lhde-resources-everything-<date>.zip` in `--out` (default `.`): the museum profile from the
+tree, identical files stored once, a zip only, so the other side needs neither tar nor zstd. Install it there with the wizard
+(`luximport lhde-resources-everything-DATE.zip`) or `lhde-import --pack`; what the recipes derive (frame sets, pack images,
+the aurora scenes) is made again there, never packed. It holds Microsoft's files: it is for your own machines, not for
+publishing. A tree with every shipped build, XP's full CD set, the free sources and RealAero comes to about 300 files, 300 MB,
+a 120 MB zip, in 25 s.
 
 ### The free resources
 ReactOS's files (shell32, browseui, comctl32, themeui, explorer.exe, its four visual styles, 40 free fonts under the Windows
@@ -361,8 +380,8 @@ downloaded from `FREE_PACK_URL` (curl or wget) into `~/.cache/lhde/` and checked
 both ways give the same Windows tree, byte for byte. `make fetch-free-pack` only downloads and checks it (for `make
 check-free` on a machine without the ISO).
 
-`make free-pack` builds the pack in the tree root (gitignored): `lhde-pack --profile museum --sources reactos,free
---reproducible --no-tar --zip` from `REACTOS_ISO` (default `~/lib/windows_isos/ReactOS-0.4.16-i386.iso`) and
+`make free-pack` builds the pack in the tree root (gitignored) with `tools/lhde-pack --free`, which is `lhde-pack --profile museum
+--sources reactos,free --reproducible --no-tar --zip` with the notes below, from `REACTOS_ISO` (default `~/lib/windows_isos/ReactOS-0.4.16-i386.iso`) and
 `FREE_WALLPAPERS` (default `~/cfg/wallpaper`, aap's downloads under Pexels's names; the ini takes only the four it names, as
 `free/wallpapers/<photographer>-<photo id>.jpg`, with `LICENSE.txt` from share/sources/free-wallpapers-LICENSE.txt), with
 `--notes` adding a `LICENSE` (share/sources/free-pack-LICENSE.txt: what the pack holds, ReactOS's GPL 2 or later and LGPL 2.1
@@ -371,7 +390,12 @@ or later, each font's licence, the photos') and the licence texts from ReactOS's
 `licenses/fonts/`); it prints the size and the sha256. `--reproducible` dates every entry the same and writes no
 annotations, so the same CD and photos (and the same `share/sources/reactos.ini` and `free.ini`, which the pack carries)
 give the same sha256 as the published pack; a new pack is published under `FREE_PACK_URL` and its sha256 set in
-`FREE_PACK_SHA256`.
+`FREE_PACK_SHA256`. Without make: `tools/lhde-pack --free [--reactos-iso FILE] [--wallpapers DIR] [--reactos-src DIR] [--out
+DIR]` (defaults: `$LHDE_REACTOS_ISO`, `$FREE_WALLPAPERS`, `$REACTOS_SRC`, then the paths above), which prints the size and
+sha256 and whether it is the published one. The pack's version, name, URL and sha256 live in `share/sources/free-pack.conf`,
+which the Makefile (`FREE_PACK_VERSION`, `FREE_PACK_URL`, `FREE_PACK_SHA256`), `lhde-pack --free` and `lhde-import
+--fetch-free` (the wizard's "Download lhde's free resources") all read; until the release is published the URL answers 404
+and the wizard says so.
 
 Every program looks a file up by its relative name (`styles/jade4074.msstyles`, `frames/jade4074/close.png`,
 `resources/4074`) in this order: `~/.config/lhde`, the Windows tree's `index/` (`$LHDE_DATA`, a flat directory, instead:

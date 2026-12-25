@@ -1,8 +1,9 @@
 # Theming without Microsoft files, and a theme installer
 
 Status: the free baseline is in (the ReactOS import and the free pack with the Pexels photos, every theme resolved against it by
-`make check-free`; docs/THEME-FORMAT.md section 6, docs/USAGE.md "Getting the Windows resources"); section 1's nothing-imported
-points and the installer (section 3) are open, not started. The smaller theme gaps are in plan/BUGS.md. See plan/STATUS.md.
+`make check-free`; docs/THEME-FORMAT.md section 6, docs/USAGE.md "Getting the Windows resources"), and so is the installer
+(section 3: luximport, docs/USAGE.md "Installing Windows files"); section 1's nothing-imported points and section 3's adding
+of theme files and frame-set recipes are open. The smaller theme gaps are in plan/BUGS.md. See plan/STATUS.md.
 
 aap (2026-10-31): a fully working desktop without any Microsoft resources, with free Wine/ReactOS fallbacks for everything
 (except maybe the Longhorn-specific parts; we'll see): that probably means classic mode, but there may be free msstyles around.
@@ -24,11 +25,13 @@ chain are in; a desktop with only ReactOS imported is the free baseline. Left:
   `lhde-import --styles DIR` exist).
 
 ## 3. The theme installer (a wux program)
-* Provides the base resources: pick an ISO / WIM / resource pack / Windows directory, see what builds it holds, import with
-  progress (lhde-import does the work; the dialog is the face), then what themes became complete (lhde-theme explain per
-  theme, "missing -> fallback" shown as what the user would notice).
-* Adds themes: a .msstyles dropped in (+ shellstyle), a theme file, a frame set recipe; Appearance's "Windows and buttons"
-  lists only the styles a theme file names, so adding a style means adding a theme for it.
-* Look: 3683's Avalon settings dialog and Vista's Personalization as inspiration; XP's Display Properties stays the classic
-  path. Where it lives: Display Properties' Themes tab ("Install theme...") and a standalone `lhde-setup`.
-* Also the place for lhde-theme dirs' view of the three trees.
+In: `luximport`, the Install Windows Files wizard (an XP Wizard97 installer, apps/luximport; Display Properties > Appearance >
+Install...), over `lhde-import --inspect FILE --json` (what an ISO, WIM, Windows directory, pack, style or zip of styles holds
+and which themes it makes available or complete, judged by `lhde-theme explain` over an overlay of the tree as it would be),
+`--only`, `--progress`, `--remove`, `--fetch-free` and `--list --json`; the two packs a user carries are `lhde-pack --free` and
+`lhde-pack --everything`. Left:
+* Adding a theme file or a frame-set recipe from the wizard (today: a style comes with its bare-style theme; a theme for it is
+  Display Properties' Save As).
+* The free pack's release (plan/BUGS.md "Repository"): until it is published the wizard's download reports the 404.
+* The 3683 Avalon settings dialog / Vista Personalization look was not taken: XP's installer idiom matches Display Properties.
+* lhde-theme dirs' view of the three trees in a window.

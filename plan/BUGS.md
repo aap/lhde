@@ -101,6 +101,11 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
 - 2026-11-01 flxp-filedialog: a right click right after the pointer arrives opens the context menu and closes it at once (Xvfb,
   xdotool's burst press+release past a synchronous grab, as menus.sh works around) (check with a real mouse).
 
+- 2026-12-25 wux: a Wizard97 exterior page (PSP_HIDEHEADER) shown after an interior page keeps stale pixels: Wine's subclass skips
+  WM_ERASEBKGND and the sheet's watermark paint does not show through the child (luximport paints its own; other wizards will not).
+- 2026-12-25 wux: TVS_CHECKBOXES under luna draws the checked state image as unchecked (the themed BP_CHECKBOX CBS_CHECKEDNORMAL
+  drawn into Wine's state image list), and OpenThemeData(hwnd, "Button") on a tree view turns its expand buttons into radio buttons.
+
 ## luxshell
 - 2026-12-13 The power tile's charging pulse (8 Hz while charging on AC) and the clock's second hand make the compositor repaint
   the whole screen 9 times a second (use-damage = false): idle picom 31.7 % (aero4074, lab glx) / Xvfb 41 % (xrender), 1 % without luxshell.
@@ -202,4 +207,6 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
 ## Repository
 - 2026-11-14 Publish the free pack: a GitHub release tagged `resources` with lhde-resources-free-3.zip (FREE_PACK_URL's default,
   FREE_PACK_SHA256 its hash).
+- 2026-12-25 The free pack drifted from FREE_PACK_SHA256: reactos.ini took system32/shimgvw.dll (luxview) after v3 was hashed, so
+  lhde-pack --free (make free-pack) now gives 98 files, sha256 d7713d35..., not 7d63a891... (97): publish that as version 4, or v3 as hashed.
 - 2026-11-16 tests: headless/menus.sh failed once in a full make check while two other builds ran on the machine (which check: not in the kept tail of the log; passed four times alone afterwards): likely a timing window in the desktop-submenu case (hover delays under load).

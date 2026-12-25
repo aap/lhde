@@ -258,6 +258,22 @@ the window; `tests/headless/luxshot.sh` is one) and into `tests/check.sh`.
   `CreateCompatibleBitmap` and added with `ImageList_AddMasked` showed black where the key was in some cells, so the glyphs
   are a 32 bpp DIB section with alpha, added with `ImageList_Add`.
 
+- **luximport** (`apps/luximport`): the Install Windows Files wizard (docs/USAGE.md "Installing Windows files"), a front end
+  over a command-line program. A Wizard97 property sheet (`PropertySheetW` with `PSH_WIZARD97_NEW`, `PSH_WATERMARK` and
+  `PSH_HEADER` with bitmaps made at run time, pages with `PSP_USEHEADERTITLE` / `PSP_HIDEHEADER` from its .rc, the next page
+  chosen by returning its template id from `PSN_WIZNEXT`, `PSM_SETWIZBUTTONS`, `PSM_SETCURSELID`, `PSM_PRESSBUTTON`), a tree
+  view with check boxes of its own (a state image list drawn with the style's `Button` CheckBox part, toggled on
+  `TVHT_ONITEMSTATEICON` and Space), a report list view, a progress bar and a read-only multi-line Edit as the log,
+  `GetOpenFileNameW`, `MessageBoxW`; from the shell layer only `spawn`, `exe_dir` and `home_dir`. The child process and the
+  JSON it reads are plain C++ (`native.h`, `proc_native.cpp`: fork/exec in a process group of its own, non-blocking pipes
+  polled from a `WM_TIMER`, a small JSON reader): `lhde-import --inspect --json`, `--list --json`, the import with
+  `--progress` (`@progress DONE TOTAL WHAT` lines among the log), `--remove`, `--fetch-free`. Worked around: Wizard97's exterior
+  pages leave their background to the sheet (Wine's subclass skips `WM_ERASEBKGND`), and in wux a child does not show its
+  parent's painting, so an exterior page shown after an interior one kept stale pixels: the welcome and completing pages
+  paint the watermark and the white themselves. `OpenThemeData(hwnd, ...)` makes that class the window's theme, so the check
+  box images open the Button theme without a window (the tree had drawn its expand buttons as radio buttons).
+  `tests/headless/luximport.sh` drives it, the pages read from `LUXIMPORT_TRACE=1`.
+
 ## Not public yet: what an application cannot reach
 
 What the first applications needed and the public surface lacks, the list of what to move:
