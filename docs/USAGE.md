@@ -692,12 +692,57 @@ out, the next segment's folder bold and selected), the chevron after the last se
 Escape or a click outside closes it. The icons come from the theme's `path.resources` (its build's shell32.dll; nav.ini
 `icon_dir` overrides it), the star from the visual style.
 
-## The Explorer under another window manager (flxp)
+## The Explorer's look, also under another window manager (flxp)
 
-The Longhorn header is part of luxwm's frame. Under another window manager, or none, flxp draws the XP chrome for a theme
-whose `Explorer.chrome` is auto, the 4051 or 4074 header at its Small size (the title is in the other caption) for one that
-says longhorn, and the XP chrome for the vision header; it follows luxwm starting, stopping or crashing within a few seconds
-(docs/CLIENT-PROTOCOL.md "Without luxwm").
+Which Explorer a window gets is the theme's (`[theme] name` in settings.ini, or the session's `_LH_THEME`), under luxwm, under
+another window manager such as fvwm, or none: its `Explorer.look` (xp, xpx), else its `Explorer.chrome` (xp, longhorn; auto =
+longhorn while luxwm runs). One line in flxp.ini overrides it for every theme, `look = xp | xpx | longhorn` (empty or `theme`:
+the theme decides; docs/SETTINGS.md).
+
+The Longhorn header is part of luxwm's frame. Under another window manager it is drawn inside the window, under the other
+window manager's caption (which shows the title): the 4051 and 4074 headers at their Small size, the vision header (aerovision,
+5048, 5112 and themes based on them) without its title row and caption buttons, opaque on its own gradient; the places pane,
+the task band and the Longhorn views are the same as in the session. flxp follows luxwm starting, stopping or crashing within a
+few seconds (docs/CLIENT-PROTOCOL.md "Without luxwm").
+
+So Slate 4051's Explorer under fvwm is one line in `~/.config/lhde/settings.ini`, or `lhde-theme set slate4051`:
+
+```
+[theme]
+name = slate4051
+```
+
+and the XP-extended look under Luna (below) is `look = xpx` in `~/.config/lhde/flxp.ini` with `name = luna`.
+
+## The XP-extended look (flxp)
+
+`look = xpx` (flxp.ini) or a theme's `Explorer.look = xpx`: the XP Explorer with the Longhorn panes, for the XP-era styles
+(Luna and its colours, classic, the community styles) and under any window manager. XP never had it; it is a vision look, and
+where its parts are mixed the choice is taste (said where it is made in the code). What it is made of:
+
+- **XP's chrome**: the frame (luxwm's or the other window manager's), the menu bar, the Standard Buttons toolbar, the Address
+  bar, as the XP look has them; View > Toolbars as there.
+- **The places pane** at the left, where XP has its task pane: the Longhorn look's pane (the Filter box, Common Places,
+  Computer, Bookmarks, folding groups, the current folder in bold) in the colours of the task pane it replaces: the pane in the
+  shellstyle's section colour (Luna's light blue, Olive's cream, Silver's grey; classic: the window colour), the group titles
+  bold in its title colour, the names in its link colours, XP's Tahoma 8. View > Explorer Bar > Folders and Places still put
+  the Folders tree or XP's places bar in its place.
+- **The details pane** at the bottom, across the window, in place of the status bar (off in this look; View > Status Bar brings
+  it, `statusbar_xpx`): the task band in the idiom of Vista 5048's details pane. Small (68 rows, 5048's: 66 under a two-row
+  edge) it shows the item's 64 px icon or picture, its name in Tahoma 16 px with the type under it, and its properties as
+  "Label : value" (Size, Date Modified, Dimensions for a picture, Description, Tags, ...) in up to three columns of three rows,
+  then "Show all properties..." (the Properties sheet); nothing selected "N items" and the folder's own lines; several items "N
+  items selected" and their shared values. The tasks (Make a new folder, Open, Rename, ..., "more") follow at the right when
+  there is room. Expanded (Win+X, View > Preview, or a drag on its top edge; 126 rows, up to 246) the picture is 96 px and the
+  rows show the editable Metadata fields too ("Add a description", "Add tags", "Add comments"), which a click edits in place, as
+  in the task band. The band is a horizontal gradient, dark at both ends and light in the middle as 5048's, made from the
+  shellstyle's colours (classic: the active caption's), the text white. View > Details Pane hides it (`details_pane`); its
+  size is remembered (`details_pane_compact`, `details_pane_height`).
+- **The views**: the Longhorn views (Icons at every size from 16 to 256 px, Tiles, Details with the Metadata columns) and XP's
+  own List and Thumbnails. The toolbar's Views drop-down is Vista's views menu: Extra Large, Large, Medium and Small Icons
+  beside a slider whose thumb sizes the Icons view live between them, then List, Details, Tiles and Thumbnails. View > Zoom,
+  Ctrl+wheel and Ctrl+plus/minus size the Longhorn views as in the Longhorn look; a folder never shown opens in the Longhorn
+  default (Icons at 48 px).
 
 ## The places bar (flxp, XP look)
 
@@ -925,6 +970,8 @@ view and where thumbnails are off (`thumbnails = 0`, or a network mount with `th
 in XP (its mini previewer is for items that are not folders). Several items: "N items
 selected." and the files' "Total File Size" (for up to 100 items). Like XP the section starts folded except in My Computer; its
 chevron folds and opens it, and from then on it stays as it was left (`places_details = 0|1` in `flxp.ini`).
+
+**The XP-extended look: the details pane**, the task band at the bottom in Vista 5048's idiom ("The XP-extended look").
 
 **Longhorn frame: the task band** (View > Task Band, `taskpane = 1` or `--taskpane`). Build 4051's band under the command bar:
 left to right the preview, the details and the tasks. Nothing selected: the folder's image faded at the left with "N items / in this

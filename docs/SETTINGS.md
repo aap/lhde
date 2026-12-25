@@ -116,11 +116,19 @@ the last time a window left its folder drawn in bold; 0 neither draws nor record
 written when it is chosen there (empty: on in a window started on no folder, My Computer or the Desktop, off in one opened on
 a folder).
 
+**The Explorer's look** (flxp.ini; docs/USAGE.md "The Explorer's look"): `look = theme | xp | xpx | longhorn` (empty or
+`theme`: the theme's, its `Explorer.look`, else its `Explorer.chrome`; docs/THEME-FORMAT.md). It applies to flxp's windows
+(the Explorer, the Open/Save dialog, the applications' header) under any window manager: `xp` the XP Explorer, `longhorn` the
+Longhorn header (without luxwm inside the window, under the other caption), `xpx` the XP-extended look under the current
+theme. That look's own keys: `details_pane = 1 | 0` (View > Details Pane; empty: 1), `details_pane_compact = 1 | 0` (empty:
+1, small) and `details_pane_height` (the expanded height, 126 to 246) as the pane was left, `statusbar_xpx` (View > Status Bar
+in this look; empty: 0).
+
 **Switches** are `1` or `0` in every file lhde reads (settings.ini, flxp.ini, theme files) and in the `FLXP_<KEY>` /
 `LHSHELL_*` environment; `on`, `off`, `yes`, `no`, `true`, `false` are not accepted: such a value is reported once on stderr
 and taken as unset (the default). One parser each: flxp's `shell::flag_value` (`setting_flag`, `store::flag`), luxshell's
 `S.flag_value` (`S.flag`). `auto` is a value only where it chooses something: the theme's `Glass.composition` (auto: a
-compositor when the theme has glass frames), `VisualStyle.shellstyle`, `Explorer.chrome`, `Explorer.navbar_preset`; in
+compositor when the theme has glass frames), `VisualStyle.shellstyle`, `Explorer.chrome`, `Explorer.look`, `Explorer.navbar_preset`; in
 flxp.ini an empty value is automatic for every key.
 
 luxshell writes the defaults of `[desktop] black max_fade_ms`, `[taskbar] autohide rows`, `[sidebar] width with_classic stacking animate`

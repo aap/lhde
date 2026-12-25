@@ -45,6 +45,7 @@ accepts, Esc puts the window back.
 ### Which Super combinations are free
 
 In use by default: Super alone, Super+R, E, F, D, S, H, T, Q, Return, Up, Down, 1-4, Tab, Shift+Tab, Shift+S, Shift+F, Shift+W.
+Super+X is free for luxwm but flxp's inside its window (Win+X above): a luxwm binding of it would take it from flxp.
 
 | | used | free |
 | --- | --- | --- |
@@ -79,8 +80,9 @@ dialog (below), Enter runs, Esc closes.
 | Keys | Action |
 | --- | --- |
 | Ctrl+0 | the folder's default view |
-| Ctrl+1 .. Ctrl+5 | XP: Details, Icons, Thumbnails, List, Small Icons; the Longhorn looks: the view slider's stops (Details, Tiles, Large, Medium, Small Icons) |
-| Ctrl+Plus, Ctrl+Minus | zoom in / out (the Longhorn looks) |
+| Ctrl+1 .. Ctrl+5 | XP: Details, Icons, Thumbnails, List, Small Icons; the Longhorn looks and the XP-extended look: the view slider's stops (Details, Tiles, Large, Medium, Small Icons) |
+| Ctrl+Plus, Ctrl+Minus | zoom in / out (the Longhorn looks, the XP-extended look) |
+| Win+X | the XP-extended look: the details pane expanded or small (it comes back when it was off); the Longhorn looks: the task band expanded or compact, as View > Preview (ours: no build had it) |
 | Ctrl+L | the address bar (the Longhorn header) |
 | F5 | refresh |
 | Enter | open the selection |
