@@ -4,8 +4,8 @@
 # starts where the Small header ends), and the same in the window's pixels: the dark band starts higher than under luxwm; when
 # luxwm starts the full header comes back (the band lower, by the title row), when luxwm is killed (a stale
 # _NET_SUPPORTING_WM_CHECK) it goes again, under fvwm2 (when installed) it stays Small; under aerovision (the vision header,
-# whose deco rows are luxwm's frame) with no window manager the vision header without them; flxp.ini's look (FLXP_LOOK) xp
-# overrides the theme. FLXP_WM_LOG=1's lines give what flxp decided; the pixels
+# whose deco rows are luxwm's frame) with no window manager the vision header without them; flxp.ini's look (FLXP_LOOK) xp and
+# xpx override the theme. FLXP_WM_LOG=1's lines give what flxp decided; the pixels
 # are read with import. Needs Xvfb, xdotool, xprop, xwininfo and ImageMagick. Usage: tests/headless/nowm.sh [:DISPLAY]
 D=${1:-:78}
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -96,8 +96,8 @@ else
     bad "aerovision: no log line ($(tail -n 2 $T/flxp.log))"
 fi
 kill $P 2>/dev/null; wait $P 2>/dev/null
-# flxp.ini's look overrides the theme: xp the XP chrome
-for l in xp; do
+# flxp.ini's look overrides the theme: xp the XP chrome, xpx the XP-extended look
+for l in xp xpx; do
     : > $T/flxp.log
     FLXP_LOOK=$l "$R/build/bin/flxp" $T/home/docs > $T/flxp.log 2>&1 & P=$!
     if wait_for 30 logged 'no window manager'; then

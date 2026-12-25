@@ -58,6 +58,7 @@ extern "C" {
 #endif
 }
 #include "browser.h"
+#include "viewslider.h"
 #include "shell/ui.h"
 
 using shell::Item;
@@ -73,6 +74,11 @@ struct Explorer : browser::Browser {
     HFONT font = nullptr;                            // DEFAULT_GUI_FONT: the address bar
     HFONT item_font = nullptr, status_font = nullptr;   // the style's ICONTITLEFONT (tree, list) and STATUSFONT (fonts_changed)
     bool longhorn = false;                           // frame=longhorn: the 4074 header on luxwm's glass
+    // the XP-extended look (look = xpx; never with longhorn): XP's chrome with the groups places pane in the shellstyle's
+    // colours, the details pane at the bottom (the task band in 5048's idiom), the Longhorn views and XP's List and
+    // Thumbnails, no status bar by default
+    bool xpx = false;
+    bool show_details = true;         // details_pane= / View > Details Pane (the XP-extended look)
     bool show_folders = false;        // folders= / View > Explorer Bar > Folders (remembered); off = the places pane
     bool show_status = true;
     bool folders_once = false;        // the Explore verb opens the tree for this window only
@@ -677,7 +683,7 @@ static void schedule_details()
 static void update_details()
 {
     g_details_pending = false;
-    bool xp = places::window() && !g.longhorn;
+    bool xp = places::window() && !g.longhorn && !g.xpx;
     if (!g.folder || (!xp && !g.taskband)) return;
     std::vector<Item> sel = browser::selection(g);
     browser::want_stored(g, sel);   // a network folder's: read by the lister, described again when they are in
@@ -760,7 +766,9 @@ static void set_view(int view, bool navigating = false) { browser::set_view(g, v
 // Groups, flxp.ini groups), XP's otherwise
 static void sync_thumbs_mode()
 {
-    g.zoomable = g.longhorn;
+    // the XP-extended look: zoomable is the view's (browser::set_view: XP's List and Thumbnails are not)
+    g.xp_views = g.xpx;
+    if (!g.xpx) g.zoomable = g.longhorn;
     g.grouped = g.longhorn && shell::setting_flag("groups", false);
     verbs::thumbs_toggle = g.longhorn ? (shell::setting_flag("thumbnails", true) ? 1 : 0) : -1;
 }
@@ -781,7 +789,7 @@ static void view_items(HMENU view)
     }
     if (at < 0) return;
     auto add = [&](UINT id, const wchar_t* text) { InsertMenuW(view, (UINT)at++, MF_BYPOSITION | MF_STRING, id, text); };
-    if (g.zoomable) {   // 4074's View menu: Details, Tiles, Icons ... Hide File Names
+    if (g.zoomable && !g.xpx) {   // 4074's View menu: Details, Tiles, Icons ... Hide File Names
         add(ID_VIEW_DETAILS, L"&Details\tCtrl+1");
         add(ID_VIEW_TILES, L"Tile&s\tCtrl+2");
         add(ID_VIEW_ICONS, L"Ico&ns");
@@ -790,6 +798,13 @@ static void view_items(HMENU view)
         add(ID_VIEW_GROUPS, L"Show in &Groups");   // 4074's (by type here); Tiles and Icons
         CheckMenuItem(view, ID_VIEW_GROUPS, MF_BYCOMMAND | (g.grouped ? MF_CHECKED : MF_UNCHECKED));
         EnableMenuItem(view, ID_VIEW_GROUPS, MF_BYCOMMAND | (browser::group_view_applies(g) ? MF_ENABLED : MF_GRAYED));
+    } else if (g.xpx) {   // XP's menu over the Longhorn views (Icons at the size chosen last; Zoom and the Views drop-down size it)
+        add(ID_VIEW_THUMBNAILS, L"T&humbnails");
+        add(ID_VIEW_TILES, L"Tile&s\tCtrl+2");
+        add(ID_VIEW_ICONS, L"Ico&ns");
+        add(ID_VIEW_LIST, L"&List");
+        add(ID_VIEW_DETAILS, L"&Details\tCtrl+1");
+        add(ID_VIEW_HIDENAMES, L"Hide Fi&le Names");
     } else {
         add(ID_VIEW_THUMBNAILS, L"T&humbnails\tCtrl+3");
         add(ID_VIEW_TILES, L"Tile&s");
@@ -802,8 +817,10 @@ static void view_items(HMENU view)
     verbs::check_view_items(view, menu_view());
 }
 
+static void trace_look();
 void Explorer::view_changed()
 {
+    trace_look();
     sync_thumbs_mode();
     verbs::check_view_items(GetSubMenu(menu, 2), menu_view());
     lhtool::changed();
@@ -975,6 +992,10 @@ static void go_up() { browser::go_up(g); }
 // The Views drop-down.
 static void views_menu(int x, int y)
 {
+    if (g.xpx) {   // the XP-extended look: Vista's views menu with the slider (viewslider.h)
+        if (int cmd = viewslider::popup(g, g.frame, x, y)) on_command(cmd);
+        return;
+    }
     HMENU m = verbs::view_submenu(menu_view(), true);
     TrackPopupMenu(m, TPM_LEFTALIGN | TPM_TOPALIGN, x, y, 0, g.frame, nullptr);   // (WM_COMMAND: on_command)
     DestroyMenu(m);
@@ -992,6 +1013,7 @@ static void open_item(int i)
 
 static HWND g_viewstrip;   // 4074's view button under the left pane (the Longhorn frame; viewbutton.h)
 
+static void trace_look();
 static void layout()
 {
     RECT rc; GetClientRect(g.frame, &rc);
@@ -1068,6 +1090,35 @@ static void layout()
         } else ShowWindow(pl, SW_HIDE);
     }
     SetWindowPos(g.list, nullptr, x, top, rc.right - x, bottom - top, SWP_NOZORDER);
+    trace_look();
+}
+
+// FLXP_TRACE_LOOK=1: the look and where its panes are, in client coordinates, after every layout and view change (for
+// scripts): "look: xpx client WxH places X,Y WxH band X,Y WxH status 0|1 list X,Y WxH view NAME views X,Y WxH"
+static void trace_look()
+{
+    static bool on = getenv("FLXP_TRACE_LOOK") != nullptr;
+    if (!on || !g.frame) return;
+    auto at = [](HWND w) {
+        if (!w || !(GetWindowLongW(w, GWL_STYLE) & WS_VISIBLE)) return std::string("-");   // (its own flag: the frame may not be mapped yet)
+        RECT r; GetWindowRect(w, &r);
+        MapWindowPoints(nullptr, g.frame, (POINT*)&r, 2);
+        char b[64]; snprintf(b, sizeof b, "%ld,%ld %ldx%ld", (long)r.left, (long)r.top, (long)(r.right - r.left), (long)(r.bottom - r.top));
+        return std::string(b);
+    };
+    RECT rc; GetClientRect(g.frame, &rc);
+    std::string views = "-";
+    int vi = g.toolbar ? (int)SendMessageW(g.toolbar, TB_COMMANDTOINDEX, ID_VIEWS, 0) : -1;
+    RECT vr = {};
+    if (vi >= 0 && (GetWindowLongW(g.toolbar, GWL_STYLE) & WS_VISIBLE) && SendMessageW(g.toolbar, TB_GETITEMRECT, (WPARAM)vi, (LPARAM)&vr)) {
+        MapWindowPoints(g.toolbar, g.frame, (POINT*)&vr, 2);
+        char b[64]; snprintf(b, sizeof b, "%ld,%ld %ldx%ld", (long)vr.left, (long)vr.top, (long)(vr.right - vr.left), (long)(vr.bottom - vr.top));
+        views = b;
+    }
+    fprintf(stderr, "look: %s client %ldx%ld places %s band %s status %d list %s view %s views %s\n",
+            g.longhorn ? "longhorn" : g.xpx ? "xpx" : "xp", (long)rc.right, (long)rc.bottom, at(places::window()).c_str(),
+            at(g.taskband).c_str(), g.status && (GetWindowLongW(g.status, GWL_STYLE) & WS_VISIBLE) ? 1 : 0, at(g.list).c_str(),
+            browser::views::name_of(browser::view_code(g)).c_str(), views.c_str());
 }
 
 // ---- creation -----------------------------------------------------------------
@@ -1332,13 +1383,17 @@ static void changed()
 } // namespace lhtool
 
 static void sync_taskpane();
+static void xpx_toggle_details();
 static void sync_placesbar();
 // the status bar: on in the XP frame, off in the Longhorn one (4051's Explorer
 // default); View > Status Bar remembers it per frame
 static bool status_setting()
 {
-    return g.longhorn ? shell::setting_flag("statusbar_longhorn", false) : shell::setting_flag("statusbar", true);
+    // the XP-extended look: off (the details pane says what it said), statusbar_xpx
+    return g.longhorn ? shell::setting_flag("statusbar_longhorn", false) : g.xpx ? shell::setting_flag("statusbar_xpx", false)
+                      : shell::setting_flag("statusbar", true);
 }
+static const char* status_key() { return g.longhorn ? "statusbar_longhorn" : g.xpx ? "statusbar_xpx" : "statusbar"; }
 static void layout();
 static void taskpane_resized() { sync_taskpane(); layout(); }
 // The fonts the visual style names ([SysMetrics], or the classic scheme's Metrics): XP's Folders tree and defview's list take
@@ -1479,7 +1534,8 @@ static void create_children(HWND frame)
     if (shell::setting_flag("places_pane", true)) {
         places::Callbacks pcb = { header_navigate, places_current, header_filter, places_done, nullptr, places_path };
         places::Options po;
-        po.groups = g.longhorn;              // the Longhorn frame: the dialog's groups look; XP: the task pane
+        po.groups = g.longhorn || g.xpx;     // the Longhorn frame: the dialog's groups look; XP: the task pane
+        po.xp_colours = g.xpx;               // the XP-extended look: the groups look in the shellstyle's colours
         po.remember = "places_collapsed";
         po.details = true;                   // XP's Details section
         places::create(frame, IDC_PLACES, pcb, po);
@@ -2047,7 +2103,8 @@ static void fo_applied(dialogs::FolderOptions& o)
         if (g.header && g.folder) { header::set_folder(g.folder); header_refit(g.frame); }
     }
     if (o.hidden != g.show_hidden) on_command(ID_VIEW_HIDDEN);   // (writes show_hidden, refreshes)
-    if (g.zoomable && o.thumbnails != shell::setting_flag("thumbnails", true)) on_command(ID_VIEW_THUMBNAILS);
+    // the thumbnails setting (the XP-extended look's View > Thumbnails is XP's view, not the toggle)
+    if (g.zoomable && o.thumbnails != shell::setting_flag("thumbnails", true)) { browser::view_command(g, browser::VC_THUMBNAILS); sync_thumbs_mode(); }
 }
 
 static void folder_options(int page = 0, HWND owner = g.frame)
@@ -2126,6 +2183,7 @@ static void on_command(int id)
         CheckMenuItem(g_xbar_menu, ID_VIEW_PLACES_ICONS, MF_BYCOMMAND | (places::icons() ? MF_CHECKED : MF_UNCHECKED));
         break;
     case ID_VIEW_PREVIEW:       // 4051: the band expanded or compact (the band comes with it when off)
+        if (g.xpx) { xpx_toggle_details(); break; }
         if (!g.longhorn) break;
         if (!g.taskband) { g.show_taskpane = true; shell::write_setting("taskpane", "1"); taskpane::set_compact(false); }
         else taskpane::set_compact(!taskpane::compact());
@@ -2133,6 +2191,13 @@ static void on_command(int id)
         layout();
         break;
     case ID_VIEW_TASKPANE:
+        if (g.xpx) {    // the XP-extended look: the details pane
+            g.show_details = !g.show_details;
+            shell::write_setting("details_pane", g.show_details ? "1" : "0");
+            sync_taskpane();
+            layout();
+            break;
+        }
         g.show_taskpane = !g.show_taskpane;
         shell::write_setting("taskpane", g.show_taskpane ? "1" : "0");   // remembered: it takes room
         sync_taskpane();
@@ -2140,19 +2205,20 @@ static void on_command(int id)
         break;
     case ID_VIEW_STATUSBAR:
         g.show_status = !g.show_status;
-        shell::write_setting(g.longhorn ? "statusbar_longhorn" : "statusbar", g.show_status ? "1" : "0");
+        shell::write_setting(status_key(), g.show_status ? "1" : "0");
         CheckMenuItem(GetSubMenu(g.menu, 2), ID_VIEW_STATUSBAR, MF_BYCOMMAND | (g.show_status ? MF_CHECKED : MF_UNCHECKED));
         layout();
         break;
     case ID_VIEW_THUMBNAILS:      // Longhorn: the thumbnails setting
-        if (g.zoomable) { browser::view_command(g, browser::VC_THUMBNAILS); sync_thumbs_mode(); }
+        if (g.xpx) set_view(VIEW_THUMBNAILS);   // the XP-extended look: XP's Thumbnails view
+        else if (g.zoomable) { browser::view_command(g, browser::VC_THUMBNAILS); sync_thumbs_mode(); }
         else set_view(VIEW_THUMBNAILS);
         break;
     case ID_VIEW_DEFAULT: browser::view_key(g, '0'); break;
     case ID_VIEW_BIGICONS: browser::view_key(g, '3'); break;
     case ID_TOOLS_FOLDEROPTIONS: folder_options(); break;
     case ID_VIEW_ICONS: if (!browser::view_command(g, browser::VC_ICONS)) set_view(LVS_ICON); break;
-    case ID_VIEW_LIST: if (!browser::view_command(g, browser::VC_DETAILS)) set_view(LVS_LIST); break;
+    case ID_VIEW_LIST: if (g.xpx || !browser::view_command(g, browser::VC_DETAILS)) set_view(LVS_LIST); break;
     case ID_VIEW_SMALLICONS: if (!browser::view_command(g, browser::VC_SMALL)) set_view(LVS_SMALLICON); break;
     case ID_VIEW_DETAILS: if (!browser::view_command(g, browser::VC_DETAILS)) set_view(LVS_REPORT); break;
     case ID_VIEW_TILES: if (!browser::view_command(g, browser::VC_TILES)) set_view(VIEW_TILES); break;
@@ -2304,8 +2370,11 @@ static void sync_placesbar()
 
 static void sync_taskpane()
 {
-    bool want = g.longhorn && g.show_taskpane;
+    // the Longhorn look's task band, or the XP-extended look's details pane (the band in 5048's idiom)
+    bool want = g.longhorn ? g.show_taskpane : g.xpx && g.show_details;
+    if (g.taskband && taskpane::xpx() != g.xpx) { taskpane::destroy(); g.taskband = nullptr; }   // the other look's
     if (want && !g.taskband) {
+        taskpane::set_xpx(g.xpx, g.xpx ? places::xp_colors(g.frame) : places::XpColors());
         taskpane::Callbacks cb = { taskpane_command, taskpane_more, taskpane_resized, taskpane_edit };
         g.taskband = taskpane::create(g.frame, cb);
         if (g.folder) taskpane::set_folder(g.folder);
@@ -2317,26 +2386,45 @@ static void sync_taskpane()
         places::set_top_inset(0);
     }
     HMENU view = GetSubMenu(g.menu, 2);
-    EnableMenuItem(view, ID_VIEW_TASKPANE, MF_BYCOMMAND | (g.longhorn ? MF_ENABLED : MF_GRAYED));
-    CheckMenuItem(view, ID_VIEW_TASKPANE, MF_BYCOMMAND | (g.show_taskpane ? MF_CHECKED : MF_UNCHECKED));
-    EnableMenuItem(view, ID_VIEW_PREVIEW, MF_BYCOMMAND | (g.longhorn ? MF_ENABLED : MF_GRAYED));
+    ModifyMenuW(view, ID_VIEW_TASKPANE, MF_BYCOMMAND | MF_STRING, ID_VIEW_TASKPANE, g.xpx ? L"Details Pa&ne" : L"Task Ba&nd");
+    EnableMenuItem(view, ID_VIEW_TASKPANE, MF_BYCOMMAND | (g.longhorn || g.xpx ? MF_ENABLED : MF_GRAYED));
+    CheckMenuItem(view, ID_VIEW_TASKPANE, MF_BYCOMMAND | ((g.xpx ? g.show_details : g.show_taskpane) ? MF_CHECKED : MF_UNCHECKED));
+    EnableMenuItem(view, ID_VIEW_PREVIEW, MF_BYCOMMAND | (g.longhorn || g.xpx ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(view, ID_VIEW_PREVIEW, MF_BYCOMMAND | (g.taskband && !taskpane::compact() ? MF_CHECKED : MF_UNCHECKED));
     lhtool::changed();
-    EnableMenuItem(g_xbar_menu, ID_VIEW_PLACES_ICONS, MF_BYCOMMAND | (g.longhorn && places::window() ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g_xbar_menu, ID_VIEW_PLACES_ICONS, MF_BYCOMMAND | ((g.longhorn || g.xpx) && places::window() ? MF_ENABLED : MF_GRAYED));
     CheckMenuItem(g_xbar_menu, ID_VIEW_PLACES_ICONS, MF_BYCOMMAND | (places::icons() ? MF_CHECKED : MF_UNCHECKED));
+}
+
+// the XP-extended look under the XP chrome: flxp.ini's look = xpx or the theme's Explorer.look (shell::explorer_look)
+static bool want_xpx(bool lh) { return !lh && shell::explorer_look() == "xpx"; }
+
+// The details pane expanded or small (View > Preview, Win+X, a drag on its top edge); it comes when it was off
+static void xpx_toggle_details()
+{
+    if (!g.xpx) return;
+    if (!g.taskband) { g.show_details = true; shell::write_setting("details_pane", "1"); shell::write_setting("details_pane_compact", "0"); }
+    else taskpane::set_compact(!taskpane::compact());
+    sync_taskpane();
+    layout();
 }
 
 static void set_frame_mode(bool lh)
 {
-    if (lh == g.longhorn || !g.frame) return;
+    bool xpx = want_xpx(lh);
+    if ((lh == g.longhorn && xpx == g.xpx) || !g.frame) return;
+    bool lh_changed = lh != g.longhorn;
     g.longhorn = lh;
+    g.xpx = xpx;
     g.show_status = status_setting();
     CheckMenuItem(GetSubMenu(g.menu, 2), ID_VIEW_STATUSBAR, MF_BYCOMMAND | (g.show_status ? MF_CHECKED : MF_UNCHECKED));
     sync_thumbs_mode();
     verbs::check_view_items(GetSubMenu(g.menu, 2), menu_view());
     HWND frame = g.frame;
     HMENU bars = GetSubMenu(GetSubMenu(g.menu, 2), 0);
-    if (lh) {
+    if (!lh_changed) {
+        // XP <-> XP-extended: the chrome stays
+    } else if (lh) {
         header::Callbacks cb = { header_navigate, header_filter, header_done, header_command, header_history, header_favorites, header_tool };
         g.header = header::create(frame, cb);
         extend_frame(frame);
@@ -2361,11 +2449,12 @@ static void set_frame_mode(bool lh)
         ModifyMenuW(bars, 1, MF_BYPOSITION | MF_STRING | MF_CHECKED | MF_GRAYED, 0, L"&Address Bar");
         brand::create(g.rebar);
     }
-    places::set_longhorn(lh);
+    places::set_look(lh || xpx, xpx);
     sync_taskpane();
     sync_placesbar();
     // the folder in the frame's views (XP's or the Longhorn ones), as navigating to it would
     if (g.folder) {
+        if (xpx) g.zoomable = true;   // (set_view decides again for the view it shows)
         int v = g.remember_views ? browser::views::lookup(g.folder->path(), g.zoomable) : -1;
         set_view(v >= 0 ? v : browser::views::default_view(g.zoomable), true);
         fill_list();
@@ -2401,7 +2490,7 @@ static void CALLBACK wm_timer(HWND h, UINT, UINT_PTR, DWORD)
 static void log_wm()
 {
     if (!getenv("FLXP_WM_LOG")) return;
-    fprintf(stderr, "flxp: window manager %s: chrome %s, header %d rows%s\n", browser::wm_label().c_str(), g.longhorn ? "longhorn" : "xp",
+    fprintf(stderr, "flxp: window manager %s: chrome %s, header %d rows%s\n", browser::wm_label().c_str(), g.longhorn ? "longhorn" : g.xpx ? "xpx" : "xp",
             g.header ? header::height() : 0, g.header && header::size() == header::SIZE_SMALL ? " (small)" : "");
 }
 
@@ -2649,7 +2738,8 @@ static void print_info()
     w32::init();
     std::string why;
     bool lh = want_longhorn(&why);
-    printf("frame        %s (%s)\n", lh ? "longhorn: the 4074 header" : "xp: toolbar and Address bar", why.c_str());
+    printf("frame        %s (%s)\n", lh ? "longhorn: the 4074 header" : want_xpx(lh) ? "xpx: the XP-extended look (XP's chrome, the places and details panes)"
+                                       : "xp: toolbar and Address bar", why.c_str());
     BOOL comp = FALSE;
     DwmIsCompositionEnabled(&comp);
     long c = -1;
@@ -2696,6 +2786,13 @@ static bool loop_keys(MSG& msg)
         if (msg.wParam == VK_LEFT) go_back(); else go_forward();
     }
     if (g.header && msg.message == WM_KEYDOWN && msg.wParam == 'L' && (GetKeyState(VK_CONTROL) & 0x8000)) { header::edit_address(); return true; }
+    // Win+X: the XP-extended look's details pane expanded or small, the Longhorn look's task band (docs/KEYS.md)
+    if (msg.message == WM_KEYDOWN && msg.wParam == 'X' && ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) &&
+        (msg.hwnd == g.frame || IsChild(g.frame, msg.hwnd))) {
+        if (g.xpx) xpx_toggle_details();
+        else if (g.longhorn) on_command(ID_VIEW_PREVIEW);
+        return true;
+    }
     if (g.zoomable && msg.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) && (focus == g.list || focus == g.frame) &&
         (msg.wParam == VK_OEM_PLUS || msg.wParam == VK_ADD || msg.wParam == VK_OEM_MINUS || msg.wParam == VK_SUBTRACT)) {
         browser::zoom_step(g, msg.wParam == VK_OEM_PLUS || msg.wParam == VK_ADD ? 1 : -1);
@@ -2703,8 +2800,9 @@ static bool loop_keys(MSG& msg)
     }
     if (msg.message == WM_KEYDOWN && msg.wParam >= '0' && msg.wParam <= '5' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
         // XP: Ctrl+0 default view, 1 Details, 2 Icons, 3 Thumbnails (browser::view_key), 4 List, 5 Small Icons;
-        // Longhorn: 0 default view, 1..5 the slider's stops (Details, Tiles, Large, Medium, Small Icons)
+        // Longhorn and the XP-extended look: 0 default view, 1..5 the slider's stops (Details, Tiles, Large, Medium, Small Icons)
         static const int keys[] = { ID_VIEW_DEFAULT, ID_VIEW_DETAILS, ID_VIEW_ICONS, ID_VIEW_BIGICONS, ID_VIEW_LIST, ID_VIEW_SMALLICONS };
+        if (g.xpx) g.zoomable = true;   // the XP-extended look: the Longhorn stops also from List and Thumbnails
         if (!g.zoomable || !browser::view_key(g, (int)msg.wParam)) on_command(keys[msg.wParam - '0']);
         return true;
     }
@@ -2842,6 +2940,9 @@ int main(int argc, char** argv)
         if (!ts.empty()) g.large_toolbar = ts != "small";
         header::set_lhwm(browser::lhwm_running());
         g.longhorn = want_longhorn();
+        g.xpx = want_xpx(g.longhorn);
+        g.show_details = shell::setting_flag("details_pane", true);
+        if (g.xpx) g.zoomable = true;   // the first folder's view: the Longhorn hosts' default (browser::set_view)
         sync_thumbs_mode();
         g.show_status = status_setting();
         g.show_folders = shell::setting_flag("folders", false);
