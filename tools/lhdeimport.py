@@ -40,6 +40,29 @@ def die(msg):
     sys.exit(2)
 
 
+# lhde-import --progress: lines '@progress DONE TOTAL WHAT' on stdout among the log lines, for a front end's progress bar
+# (luximport): DONE of TOTAL steps (a file copied or kept, a recipe run); TOTAL 0 while the amount is not known yet (a disc
+# image being read). At most one line a percent, and the last.
+PROGRESS = {'on': False, 'done': 0, 'total': 0, 'shown': -1}
+
+
+def progress_start(total, what=''):
+    PROGRESS.update(done=0, total=total, shown=-1)
+    if PROGRESS['on']:
+        print('@progress 0 %d %s' % (total, what), flush=True)
+
+
+def progress(what='', step=1):
+    P = PROGRESS
+    if not P['on']:
+        return
+    P['done'] = min(P['done'] + step, P['total']) if P['total'] else P['done'] + step
+    pct = P['done'] * 100 // P['total'] if P['total'] else -1
+    if pct != P['shown'] or P['done'] == P['total']:
+        P['shown'] = pct
+        print('@progress %d %d %s' % (P['done'], P['total'], what), flush=True)
+
+
 # ---------------------------------------------------------------- the sources (share/sources/*.ini)
 def source_dirs():
     out = []
@@ -947,6 +970,7 @@ def shared(p):
 
 def copy_file(src, dst, force, rep):
     import lhdetree
+    progress(os.path.basename(dst))
     if os.path.lexists(dst) and not force:   # kept, whatever it holds (docs/USAGE.md "Getting the Windows resources")
         rep['kept'] += 1
         if not shared(src):
@@ -1042,14 +1066,28 @@ def import_icons(src, W, name, force=False, licence=None):
     return n
 
 
-def import_pack(pack, W, force=False, recipes=True):
-    """every source of the pack into the Windows tree W: W/<source>/ = the pack's <source>/ (raw files, source.ini), the
-    classic schemes into W/generated/schemes, the index, then the recipes into W/generated"""
+def import_pack(pack, W, force=False, recipes=True, only=None):
+    """every source of the pack (or those named in ONLY: source ids, 'local' for the pack's local/) into the Windows tree W:
+    W/<source>/ = the pack's <source>/ (raw files, source.ini), the classic schemes into W/generated/schemes, the index, then
+    the recipes into W/generated"""
     import lhdetree
     srcs = sorted(d for d in os.listdir(pack) if os.path.isfile(os.path.join(pack, d, 'source.ini')))
     local = os.path.join(pack, 'local')
     if not srcs and not os.path.isdir(local):
         die('%s is no resource pack (no <source>/source.ini)' % pack)
+    if only:
+        unknown = [x for x in only if x not in srcs and not (x == 'local' and os.path.isdir(local))]
+        if unknown:
+            die('--only %s: not in the pack (it has %s)' % (','.join(unknown), ' '.join(srcs + (['local'] if os.path.isdir(local) else []))))
+        srcs = [x for x in srcs if x in only]
+        if 'local' not in only:
+            local = os.path.join(pack, '.no-local')
+    if PROGRESS['on']:   # every file to copy, and every recipe
+        n = sum(len(fs) for d in srcs + (['local'] if os.path.isdir(local) else []) for r, ds, fs in os.walk(os.path.join(pack, d)))
+        for sid in srcs:
+            i = read_ini(lhdetree.shipped_source_ini(sid) or os.path.join(pack, sid, 'source.ini'))
+            n += sum(len(i.items(k)) for k in ('frames', 'packs', 'aurora') if i.has_section(k)) if recipes else 0
+        progress_start(n, 'copying')
     if os.path.isdir(local):   # the pack's local/ (the packer's styles and files dropped in by hand): W/local, indexed below
         rep = {'copied': 0, 'kept': 0}
         copy_tree(local, os.path.join(W, 'local'), force, rep)
@@ -1516,6 +1554,7 @@ def run_recipe(data, kind, target, spec, origin, force=False):
     (frames/TARGET/manifest.ini, packs/TARGET/manifest-RECIPE[-ARG].ini, aurora/manifest-TARGET.ini beside aurora/TARGET.json)"""
     parts = spec.split()
     recipe, args = parts[0], parts[1:]
+    progress('%s/%s' % (kind, target))
     fn = RECIPES.get((kind, recipe))
     if not fn:
         log('  %s %s: unknown recipe %s' % (kind, target, recipe))

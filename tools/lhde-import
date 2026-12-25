@@ -37,7 +37,17 @@ usage:
                                               originals, generated files, directories; keeps attributes that are there; idempotent
   lhde-import --reindex                       make index/ again (after moving or deleting files by hand); renames a style
                                               dropped in under an old name (local/themes/aero-patch.msstyles -> realaero)
-  lhde-import --list                          what the Windows tree holds
+  lhde-import --inspect FILE [--json] [--only ID,...] [-v]   what FILE (an ISO, a WIM, a Windows directory, a pack, a style,
+                                              a zip or directory of styles) holds and what importing it would make: per source
+                                              its build, its files and sizes (new or kept), the recipes it feeds, the themes it
+                                              makes available or complete (liblhde's resolver over the tree as it would be: an
+                                              overlay in scratch, nothing written); -v every file; --json for luximport
+  lhde-import --list [--json]                 what the Windows tree holds (--json: its sources, styles and themes' state)
+  lhde-import --remove ID[,ID]                a source out of the Windows tree (or style:NAME, a style of local/themes), with
+                                              the frame sets, pack images and aurora scenes its recipes made
+  lhde-import --fetch-free                    the published free pack (share/sources/free-pack.conf: URL, sha256) downloaded
+                                              into ~/.cache/lhde (a cached copy with the right sha256 is used), checked and
+                                              imported; a 404 says that the pack is not published yet
   lhde-import --clean [--yes]                 delete the Windows tree (every source, local/, generated/, index/) after asking
                                               on the terminal, or without asking with --yes: before importing a clean set
                                               (make install-resources-free / -windows / -full)
@@ -46,7 +56,10 @@ options: --windows DIR (default $LHDE_WINDOWS, else ${XDG_DATA_HOME:-~/.local/sh
          or contents, and the run says how many it kept, so a second run changes nothing; a source.ini is always the pack's,
          the recipes' frame sets, pack images and aurora scenes are made again), --no-recipes (raw files only), --tmp DIR
          (scratch for an extracted WIM; default beside the Windows tree), --no-annotate (write no extended attributes: the
-         importer annotates what it writes, best effort, docs/ANNOTATIONS.md)
+         importer annotates what it writes, best effort, docs/ANNOTATIONS.md), --only ID,... (of a pack only these
+         sources, 'local' for its local/; of --styles only the styles of these names), --progress ('@progress DONE TOTAL
+         WHAT' lines among the log, for a progress bar), --name NAME (--style's NAME; --inspect of a style too)
+Never run it as root: the Windows tree is the user's own.
 """
 import os
 import shutil
@@ -170,7 +183,15 @@ def main():
     extra = []
     while a:
         x = a.pop(0)
-        if x in ('--pack', '--iso', '--wim', '--dir', '--from-workspace'):
+        if x == '--inspect': mode, arg = 'inspect', a.pop(0)
+        elif x == '--json': o['json'] = True
+        elif x in ('-v', '--verbose'): o['verbose'] = True
+        elif x == '--only': o['only'] = [y for y in a.pop(0).split(',') if y]
+        elif x == '--progress': L.PROGRESS['on'] = True
+        elif x == '--remove': mode, arg = 'remove', a.pop(0)
+        elif x == '--fetch-free': mode = 'fetch-free'
+        elif x == '--name': extra[:] = [a.pop(0)]
+        elif x in ('--pack', '--iso', '--wim', '--dir', '--from-workspace'):
             mode, arg = x[2:], a.pop(0)
         elif x == '--styles': mode, arg = 'styles', a.pop(0)
         elif x in ('-n', '--dry-run'): o['dry'] = True
@@ -199,8 +220,42 @@ def main():
         elif not x.startswith('-') and mode is None: mode, arg = ('pack' if os.path.isdir(x) or '.tar' in x or x.lower().endswith('.zip') else 'iso' if x.lower().endswith('.iso') else 'wim' if x.lower().endswith('.wim') else 'pack'), x
         else: L.die('unknown argument %s (--help)' % x)
     data = T.windows_dir(o.get('data'))
+    if hasattr(os, 'geteuid') and os.geteuid() == 0 and mode not in ('inspect', 'list', None) and not os.environ.get('LHDE_IMPORT_AS_ROOT'):
+        L.die('not as root: the Windows tree is the user\'s own (%s); run lhde-import as yourself' % data)
+    if mode == 'inspect':
+        import lhdeinspect as I
+        real = sys.stdout
+        sys.stdout = sys.stderr if o.get('verbose') else open(os.devnull, 'w')   # the log lines (with -v on stderr): stdout is the report
+        try:
+            rep = I.inspect(arg, data, o.get('tmp'), o.get('only'), extra[0] if extra else None)
+        finally:
+            sys.stdout = real
+        I.dump_json(rep) if o.get('json') else I.print_inspect(rep, o.get('verbose'))
+        return 0
     if mode == 'list':
+        if o.get('json'):
+            import lhdeinspect as I
+            I.dump_json(I.listing(data)); return 0
         listing(data); return 0
+    if mode == 'remove':
+        import lhdeinspect as I
+        return I.remove(data, [y for y in arg.split(',') if y])
+    if mode == 'fetch-free':
+        import lhdeinspect as I
+        try:
+            f = I.fetch_free(lambda n, t, w: print('@progress %d %d %s' % (n, t, w), flush=True) if L.PROGRESS['on'] else None)
+        except I.FetchError as e:
+            print('lhde: ' + str(e), file=sys.stderr, flush=True)
+            if L.PROGRESS['on']:
+                print('@error ' + str(e), flush=True)
+            return 3
+        os.makedirs(data, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix='.lhde-import-', dir=o.get('tmp') or data)
+        try:
+            L.import_pack(L.unpack(f, tmp), data, o['force'], o['recipes'])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return 0
     if mode == 'clean':
         return clean(data, o.get('yes', False))
     if mode == 'annotate':
@@ -220,7 +275,7 @@ def main():
         if not o.get('dry'):
             os.makedirs(data, exist_ok=True)
         L.log('Windows tree %s' % data)
-        return lhdestyles.import_styles(arg, data, o['force'], o['recipes'], o.get('dry', False), o.get('tmp'))
+        return lhdestyles.import_styles(arg, data, o['force'], o['recipes'], o.get('dry', False), o.get('tmp'), o.get('only'))
     os.makedirs(data, exist_ok=True)
     L.log('Windows tree %s' % data)
     if mode == 'reindex':
@@ -267,7 +322,9 @@ def main():
     tmp = tempfile.mkdtemp(prefix='.lhde-import-', dir=o.get('tmp') or data)
     try:
         if mode == 'pack':
-            L.import_pack(L.unpack(os.path.realpath(arg), tmp), data, o['force'], o['recipes'])
+            if L.PROGRESS['on']:
+                print('@progress 0 0 unpacking %s' % os.path.basename(arg), flush=True)
+            L.import_pack(L.unpack(os.path.realpath(arg), tmp), data, o['force'], o['recipes'], o.get('only'))
             return 0
         sources = L.load_sources()
         medium = os.path.realpath(arg)
@@ -279,6 +336,8 @@ def main():
             if not s:
                 L.die('%s: no source matches (%s); name one with --source ID (share/sources/*.ini)' % (arg, img))
         pack = os.path.join(tmp, 'pack')
+        if L.PROGRESS['on']:
+            print('@progress 0 0 reading %s (%s)' % (os.path.basename(medium), s.id), flush=True)
         lines = L.pack_image(s, img, pack, tmp, os.path.basename(medium))
         L.write_pack(pack, lines, False)
         L.import_pack(pack, data, o['force'], o['recipes'])

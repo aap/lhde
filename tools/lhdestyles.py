@@ -391,17 +391,43 @@ def norm_shell(src, dst, colors, force, rep):
             L.copy_file(s, os.path.join(dst, *rel), force, rep)
 
 
-def import_styles(top, W, force=False, recipes=True, dry=False, tmpdir=None):
+def scan_input(top, tmp):
+    """the Scan of DIR, or of one archive (a downloaded .zip, .rar, .7z or installer .exe of styles): unpacked as an archive
+    inside a directory is"""
+    os.makedirs(tmp, exist_ok=True)
+    if os.path.isdir(top):
+        s = Scan(top, tmp)
+        s.run()
+        return s
+    if not os.path.isfile(top) or not top.lower().endswith(ARCHIVES):
+        L.die('--styles %s is no directory and no archive (%s)' % (top, ' '.join(ARCHIVES)))
+    if not shutil.which('7z'):
+        L.die('--styles %s: an archive needs 7z' % top)
+    s = Scan(os.path.dirname(top), tmp)
+    s.archive(top, [os.path.basename(top)], s.root, 0)
+    def count(n):
+        n.styles = n.direct + sum(count(c) for c in n.children)
+        return n.styles
+    count(s.root)
+    return s
+
+
+def import_styles(top, W, force=False, recipes=True, dry=False, tmpdir=None, only=None):
+    """DIR (or one archive) of styles into W; ONLY: just the styles of these names (the names the plan gives, as
+    lhde-import --inspect reports them)"""
     top = os.path.realpath(top)
-    if not os.path.isdir(top):
+    if not os.path.isdir(top) and not os.path.isfile(top):
         L.die('--styles %s is no directory' % top)
     if not shutil.which('7z'):
         L.log('warning: no 7z: archives (.zip .rar .7z .exe) are not opened')
     tmp = tempfile.mkdtemp(prefix='.lhde-styles-', dir=tmpdir or (W if os.path.isdir(W) else None))
     try:
-        s = Scan(top, tmp)
-        s.run()
+        s = scan_input(top, tmp)
         rows = plan(s, W)
+        if only:
+            rows['import'] = [x for x in rows['import'] if x['name'] in only]
+            rows['again'] = [x for x in rows['again'] if x['name'] in only]
+        L.progress_start(len(rows['import']) * 2, 'styles')
         return report(s, rows, W, top, force, recipes, dry)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
