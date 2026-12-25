@@ -57,9 +57,57 @@ shows the theme's classic frame set. `LAB_WMARGS=""` starts luxwm without `-d` (
 process whose `DISPLAY` is the lab's, then its X server. `session/hovertest.sh [DIR]` scripts the caption buttons' hover and press
 states on the lab and saves zooms.
 
+## Installing Windows files (luximport)
+The easy way: **Install Windows Files** (`luximport`, also Display Properties > Appearance > **Install...**), a wizard in the
+manner of XP's installers over `lhde-import`, which does the work as a child process run as you (never as root; luximport
+refuses to start as root and writes nothing itself):
+
+1. **Welcome**: what the wizard is for, and what your Windows tree holds now (its sources and styles, how many themes are
+   complete). With nothing installed it says so: lhde then draws its own plain look.
+2. **What do you want to do?** Install files from a disc image, a resource pack or a visual style; download lhde's free
+   resources; or see or remove what is installed.
+3. **Choose the Windows files**: type a path or Browse (the shell's Open dialog). It reads a disc image (`.iso`) or WIM of
+   Windows 2000, XP, Longhorn, Vista or ReactOS, a folder holding an installed Windows, a resource pack (`.zip`, `.tar.zst`,
+   `.tar.xz` or its folder: below, and the two packs of docs/BUILDING.md "The free resources" and "Your own pack"), a visual
+   style (`.msstyles`), a `.zip`, `.rar` or `.7z` of downloaded styles, or their folder. Next looks at it
+   (`lhde-import --inspect FILE --json`): nothing is installed yet; a disc image takes a minute or two, as its files are read.
+4. **What the file holds**: a tree, a check box per source (one build, or the pack's `local/`) or style, cleared for what is
+   installed already; under each its build, the themes it makes available or more complete (complete, or which part is still
+   missing: "incomplete: no wallpaper"), and its files by folder with what is new to your tree. Below, the selection's size and
+   themes. The verdict is liblhde's own (below) with everything selected.
+5. **Installing**: `lhde-import` with the chosen sources (`--only`), a progress bar driven by its `@progress` lines (files
+   copied, recipes run) and its log. When it is done the wizard goes on by itself.
+6. **Completing**: the themes now available (those that are new or more complete marked) and **Open Display Properties**,
+   which opens the Appearance tab. Display Properties reads its lists again when a wizard it started ends.
+
+**See or remove what is installed** lists the tree's sources and the styles dropped in by hand (name, build, size,
+description) with **Remove** (`lhde-import --remove ID`: the source's directory, the frame sets, pack images and aurora scenes
+its recipes made; the classic schemes are made again from the sources that stay). **Download lhde's free resources** says
+what the free pack gives (ReactOS's shell files, fonts and four styles, the free themes' photos) and Next downloads it
+(`lhde-import --fetch-free`: from the URL in `share/sources/free-pack.conf`, checked against its sha256, kept in
+`~/.cache/lhde/`); while the release is not published the download answers 404 and the wizard says that publishing it is
+pending (docs/BUILDING.md "The free resources" builds the pack from ReactOS's ISO meanwhile, or the wizard installs that ISO
+itself). `luximport FILE` starts on the file page with FILE, `luximport --installed` and `luximport --free` on those pages.
+
+The same from the command line:
+```
+lhde-import --inspect FILE [-v]        what FILE holds and what installing it would give (-v: every file; --json: the wizard's)
+lhde-import --inspect FILE --only xp   the same with only some of its sources chosen
+lhde-import --pack FILE --only xp,local --progress
+lhde-import --list [--json]            what the tree holds (--json: with every theme's state)
+lhde-import --remove 2k                a source out of the tree (style:NAME: a style of local/themes)
+lhde-import --fetch-free               the free pack, downloaded, checked, installed
+```
+**How the inspection judges.** Nothing is written to the Windows tree: the tree as it would be after the import is an overlay
+in a scratch directory (symbolic links to the tree's files and to the file's, the outputs of the recipes the import would run
+as their manifests), and `lhde-theme explain THEME` over it is the verdict for every theme: **complete** when no component of
+it is missing, **incomplete** when its visual style is there but something else is not (the line says what), **not
+available** without its style. A theme is listed under a source when its explanation names a file of that source and it is
+better than before. A file the tree has already is kept by the import (below), so it counts as installed.
+
 ## Getting the Windows resources (lhde-pack, lhde-import)
 lhde ships no Microsoft files. Everything Windows-made (visual styles, DLLs for icons and art, fonts, wallpapers) comes from the
-user's own copies, in two stages below.
+user's own copies, in two stages below; the wizard above is the same two stages behind a window.
 
 **Needs:** Python 3 with Pillow (`lhde-import`, `lhde-pack` and `lhde-schemes` are Python; the recipes write their PNGs with
 Pillow), 7z (ISOs, WIMs, the compressed `*.XX_` files of an I386/AMD64 layout; cabextract also does those), tar with xz, or zstd

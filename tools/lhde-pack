@@ -3,9 +3,21 @@
 share/sources/<source>.ini (docs/USAGE.md "Getting the Windows resources", docs/LAYOUT.md "Asset policy"). lhde-import --pack
 turns a pack into lhde's Windows tree (~/.local/share/lhde-windows); nobody needs the ISOs after that.
 
-usage: lhde-pack [--profile essentials|museum] [--themes A,B,C] [--isos DIR]... [--sources ID,ID] [--all] [--from-pack PACK]
+usage: lhde-pack --free [--reactos-iso FILE] [--wallpapers DIR] [--reactos-src DIR] [--out DIR] [--tmp DIR]
+       lhde-pack --everything [DIR] [--out DIR] [--name NAME] [--tmp DIR]
+       lhde-pack [--profile essentials|museum] [--themes A,B,C] [--isos DIR]... [--sources ID,ID] [--all] [--from-pack PACK]
                  [--from-tree [DIR]] [--local DIR | --no-local] [--out DIR] [--name NAME] [--no-tar] [--zip] [--tmp DIR] [--medium ID=PATH]...
                  [--notes DIR] [--reproducible] [--no-annotate] [--list]
+  --free          the free pack (make free-pack; share/sources/free-pack.conf names it, lhde-resources-free-<version>.zip):
+                  the sources reactos (from ReactOS's ISO: --reactos-iso, else $LHDE_REACTOS_ISO, else
+                  ~/lib/windows_isos/ReactOS-<release>-i386.iso) and free (the Pexels photos: --wallpapers, else
+                  $FREE_WALLPAPERS, else ~/cfg/wallpaper), with the LICENSE note and ReactOS's licence texts (--reactos-src,
+                  else $REACTOS_SRC, else ~/lib/reactos-<release>: COPYING*, CREDITS, media/fonts/doc); reproducible, a zip
+                  only; prints its size and sha256 and whether it is the published one
+  --everything [DIR]  the whole Windows tree (DIR, else $LHDE_WINDOWS, else ~/.local/share/lhde-windows) as one pack for your
+                  other machines: every source (every build's files, the free ones too when the tree has them) and local/
+                  (the styles imported by hand, their Shell/ and wallpapers, icon packs); museum from the tree, as a zip only
+                  (lhde-resources-everything-<date>.zip: no tar or zstd needed to import it, lhde-import --pack or luximport)
   --profile P     essentials (the default): only the files the themes need, from the resolver itself (see --themes);
                   museum: every file of every source (today's complete pack, for archaeology and for making essentials later)
   --themes A,B,C  the themes essentials is made for (default: the shipped ones, share/themes/*.theme without .todo). For each,
@@ -59,6 +71,7 @@ import shutil
 import sys
 import tempfile
 import datetime
+import subprocess
 _here = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [_here, os.path.join(_here, '..', 'lib', 'lhde', 'tools')]   # the tree's tools/, or installed: <prefix>/bin + lib/lhde/tools
 import lhdeimport as L
@@ -69,9 +82,15 @@ def main():
     a = sys.argv[1:]
     isos, want, out, name, tar, tmpd, media, listing, allsrc = [], None, '.', None, True, None, {}, False, False
     profile, themes, frompack, fromtree, local, nolocal = 'essentials', None, None, None, None, False
+    special, free = None, {}
     while a:
         o = a.pop(0)
-        if o == '--isos': isos.append(a.pop(0))
+        if o == '--free': special = 'free'
+        elif o == '--everything':
+            special = 'everything'
+            fromtree = a.pop(0) if a and not a[0].startswith('--') else T.windows_dir()
+        elif o in ('--reactos-iso', '--wallpapers', '--reactos-src'): free[o[2:]] = a.pop(0)
+        elif o == '--isos': isos.append(a.pop(0))
         elif o == '--sources': want = [x for x in a.pop(0).split(',') if x]
         elif o == '--all': allsrc = True
         elif o == '--out': out = a.pop(0)
@@ -92,6 +111,13 @@ def main():
         elif o == '--reproducible': T.set_annotate(False); L.REPRODUCIBLE['on'] = True
         elif o in ('-h', '--help'): print(__doc__); return 0
         else: L.die('unknown argument %s (--help)' % o)
+    if special == 'free':
+        return free_pack(free, out, tmpd)
+    if special == 'everything':
+        profile, tar, nolocal, local = 'museum', False, False, None
+        ZIP['on'] = True
+        name = name or 'lhde-resources-everything-%s' % datetime.date.today().isoformat()
+        DROP['dir'] = True
     if profile not in ('essentials', 'museum'):
         L.die('--profile is essentials or museum')
     if themes and profile == 'museum':
@@ -147,6 +173,63 @@ def main():
         return pack_media(sel, medium, isos, pack, tmp, tar, 'museum', None, local)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        if DROP['dir'] and os.path.exists(pack + '.zip'):   # --everything, --free: the zip is the pack
+            shutil.rmtree(pack, ignore_errors=True)
+
+
+def free_conf():
+    """share/sources/free-pack.conf (lhdeinspect reads it the same way)"""
+    import lhdeinspect
+    c = lhdeinspect.free_pack_conf()
+    if not c:
+        L.die('no share/sources/free-pack.conf')
+    return c
+
+
+def free_pack(opt, out, tmpd):
+    """lhde-pack --free: the published free pack made again (make free-pack); returns the exit status"""
+    c = free_conf()
+    rel = c.get('reactos', '0.4.16')
+    iso = opt.get('reactos-iso') or os.environ.get('LHDE_REACTOS_ISO') or os.path.expanduser('~/lib/windows_isos/ReactOS-%s-i386.iso' % rel)
+    walls = opt.get('wallpapers') or os.environ.get('FREE_WALLPAPERS') or os.path.expanduser('~/cfg/wallpaper')
+    src = opt.get('reactos-src') or os.environ.get('REACTOS_SRC') or os.path.expanduser('~/lib/reactos-%s' % rel)
+    if not os.path.isfile(iso):
+        L.die('no %s: ReactOS %s\'s boot CD (ReactOS-%s-i386.iso, in the release\'s iso .zip, '
+              'https://sourceforge.net/projects/reactos/files/ReactOS/%s/); --reactos-iso FILE' % (iso, rel, rel, rel))
+    if not os.path.isdir(walls):
+        L.die('no %s: the directory of the free themes\' photos (share/sources/free-wallpapers-LICENSE.txt names their Pexels '
+              'pages); --wallpapers DIR' % walls)
+    fonts = os.path.join(src, 'media', 'fonts', 'doc')
+    if not os.path.isfile(os.path.join(src, 'COPYING')) or not os.path.isdir(fonts):
+        L.die('no ReactOS source in %s, where the licence texts come from (its tag %s: https://github.com/reactos/reactos); '
+              '--reactos-src DIR' % (src, rel))
+    os.makedirs(out, exist_ok=True)
+    work = tempfile.mkdtemp(prefix='.lhde-pack-free-', dir=tmpd or os.path.realpath(out))
+    try:
+        notes = os.path.join(work, 'notes')
+        os.makedirs(os.path.join(notes, 'licenses', 'fonts'))
+        lic = next((os.path.join(d, 'free-pack-LICENSE.txt') for d in L.source_dirs() if os.path.isfile(os.path.join(d, 'free-pack-LICENSE.txt'))), None)
+        if not lic:
+            L.die('no share/sources/free-pack-LICENSE.txt')
+        shutil.copyfile(lic, os.path.join(notes, 'LICENSE'))
+        for f in ('COPYING', 'COPYING.LIB', 'COPYING3', 'COPYING3.LIB', 'CREDITS'):
+            shutil.copyfile(os.path.join(src, f), os.path.join(notes, f))
+        for d in c.get('font_docs', '').split():
+            shutil.copytree(os.path.join(fonts, d), os.path.join(notes, 'licenses', 'fonts', d))
+        r = subprocess.run([sys.executable, os.path.realpath(__file__), '--profile', 'museum', '--sources', 'reactos,free',
+                            '--medium', 'reactos=' + iso, '--medium', 'free=' + walls, '--no-local', '--reproducible', '--no-tar',
+                            '--zip', '--notes', notes, '--name', c['name'], '--out', out, '--tmp', work])
+        if r.returncode:
+            return r.returncode
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(os.path.join(out, c['name']), ignore_errors=True)
+    z = os.path.join(out, c['name'] + '.zip')
+    h = L.sha256(z)
+    print('%s: %d bytes, sha256 %s' % (z, os.path.getsize(z), h))
+    print('(the pack free-pack.conf names)' if h == c.get('sha256') else
+          '(a new pack: free-pack.conf names %s; publish this one and set it)' % c.get('sha256'))
+    return 0
 
 
 def pack_media(sel, medium, isos, pack, tmp, tar, profile, themes, local):
@@ -211,6 +294,7 @@ def finish(pack, lines, tar, profile, themes):
 
 
 ZIP = {'on': False}   # --zip
+DROP = {'dir': False}   # --everything: only the zip is kept
 NOTES = {'dir': None}   # --notes
 
 

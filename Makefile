@@ -115,6 +115,7 @@ include apps/luxpad/luxpad.mk
 include apps/luxview/luxview.mk
 include apps/luxfind/luxfind.mk
 include apps/mupf/mupf.mk
+include apps/luximport/luximport.mk
 
 all: libs programs tests liblhde liblhcat luxwm luxshell examples
 libs: $(WUXA) $(UTA) $(UTSO) $(UTPC) $(LHDEA) $(LHDESO) $(LHDEPC) $(LHCATA) $(LUXNAVA) $(LUXNAVSO) $(LUXNAVPC)
@@ -142,7 +143,7 @@ check-bare: all
 SESSION_FILES = lab.sh lhwall.sh lhde-paths.sh theme-reload.sh theme-watch.sh capture.sh hovertest.sh \
                 picom-glass.conf picom-glass-fvwm.conf lab.fvwm2rc
 TOOL_FILES    = msstyles2theme.py build_aerovision.py build_aero5112.py lhdeimport.py lhdeschemes.py lhdetree.py wim0108.py \
-                lhdebaml.py lhdeaurora.py lhdestyles.py lhdemime.py
+                lhdebaml.py lhdeaurora.py lhdestyles.py lhdemime.py lhdeinspect.py
 # share/thumbnailers' entries into THUMBNAILERDIR; share/applications/lhde-mimeapps.list into APPDIR: lhde's default programs, read when XDG_CURRENT_DESKTOP names lhde
 # (lhde-session sets it; docs/SETTINGS.md "Associations"); share/applications/roles.ini, the default programs' roles, into
 # DATADIR/applications (a data file, read through liblhde's lookup; "Default programs"); share/xsessions/lhde.desktop.in into
@@ -168,7 +169,8 @@ install-data:
 	install -m 644 share/icons/*.theme share/icons/apps.ini $(DESTDIR)$(DATADIR)/icons/
 	install -d $(DESTDIR)$(DATADIR)/icons/flags
 	install -m 644 share/icons/flags/*.png $(DESTDIR)$(DATADIR)/icons/flags/
-	install -m 644 share/sources/*.ini share/sources/free-wallpapers-LICENSE.txt $(DESTDIR)$(DATADIR)/sources/
+	install -m 644 share/sources/*.ini share/sources/free-wallpapers-LICENSE.txt share/sources/free-pack.conf \
+	    share/sources/free-pack-LICENSE.txt $(DESTDIR)$(DATADIR)/sources/
 	for d in share/frames/*/; do n=$$(basename $$d); install -d $(DESTDIR)$(DATADIR)/frames/$$n; install -m 644 $$d*.ini $(DESTDIR)$(DATADIR)/frames/$$n/; done
 	for d in share/packs/*/; do n=$$(basename $$d); install -d $(DESTDIR)$(DATADIR)/packs/$$n; install -m 644 $$d*.lua $(DESTDIR)$(DATADIR)/packs/$$n/; done
 	install -m 755 session/lhde-session $(DESTDIR)$(BINDIR)/
@@ -188,49 +190,30 @@ uninstall-data:
 
 # The free resources as a pack (docs/BUILDING.md "The free resources"): ReactOS 0.4.16's files (GPL and other free licences) and
 # the free themes' wallpapers (Pexels photos, the Pexels licence), made once by make free-pack and published; make
-# install-resources-free downloads it, and nobody needs the ISO or the photos.
-#   make free-pack                 $(FREE_PACK_NAME).zip in the tree root (gitignored; a zip as the Windows packs: lhde-import
-#                                  unpacks it without tar or zstd): the source reactos from REACTOS_ISO, the source free
-#                                  (share/sources/free.ini: four photos and their LICENSE.txt) from FREE_WALLPAPERS, with a
-#                                  LICENSE note (share/sources/free-pack-LICENSE.txt) and the licence texts of REACTOS_SRC
-#                                  (ReactOS's source at tag 0.4.16: COPYING*, CREDITS, media/fonts/doc); reproducible: the
-#                                  same ISO and photos give the same bytes, so its sha256 is FREE_PACK_SHA256's; prints the
-#                                  sha256 and the size
+# install-resources-free downloads it (so does luximport's "Download the free pack": lhde-import --fetch-free), and nobody
+# needs the ISO or the photos. Its version, name, URL and sha256 are share/sources/free-pack.conf's.
+#   make free-pack                 $(FREE_PACK_NAME).zip in the tree root (gitignored): lhde-pack --free, the source reactos from
+#                                  REACTOS_ISO, the source free (share/sources/free.ini: the photos and their LICENSE.txt) from
+#                                  FREE_WALLPAPERS, with a LICENSE note (share/sources/free-pack-LICENSE.txt) and the licence
+#                                  texts of REACTOS_SRC (ReactOS's source at tag 0.4.16: COPYING*, CREDITS, media/fonts/doc);
+#                                  reproducible: the same ISO and photos give the same bytes, so its sha256 is FREE_PACK_SHA256's;
+#                                  prints the sha256 and the size
 #   make fetch-free-pack           the pack downloaded from FREE_PACK_URL into FREE_PACK_CACHE and checked against FREE_PACK_SHA256
 #                                  (kept there: make check-free and install-resources-free use it; a CI runs this first)
-# FREE_PACK_VERSION counts the free pack's contents (1: ReactOS 0.4.16 and the four photos; 2: also cmd.exe, desk.cpl and notepad.exe for the icon keys; 3: all ten Pexels photos, aerovision's among them): a new ReactOS or other photos are
-# a new version, so a new name and sha256.
-REACTOS_VERSION   = 0.4.16
+free_conf         = $(shell sed -n 's/^$(1) *= *//p' share/sources/free-pack.conf)
+REACTOS_VERSION   = $(call free_conf,reactos)
 REACTOS_RELEASE   = https://sourceforge.net/projects/reactos/files/ReactOS/$(REACTOS_VERSION)/
 REACTOS_ISO      ?= $(HOME)/lib/windows_isos/ReactOS-$(REACTOS_VERSION)-i386.iso
 REACTOS_SRC      ?= $(HOME)/lib/reactos-$(REACTOS_VERSION)
-# the directory holding the photos under Pexels's download names (share/sources/free.ini names the four it takes)
+# the directory holding the photos under Pexels's download names (share/sources/free.ini names the ones it takes)
 FREE_WALLPAPERS  ?= $(HOME)/cfg/wallpaper
-FREE_PACK_VERSION = 3
+FREE_PACK_VERSION = $(call free_conf,version)
 FREE_PACK_NAME    = lhde-resources-free-$(FREE_PACK_VERSION)
-# FREE_PACK_URL is a placeholder until the pack is published (a release asset of the repository); FREE_PACK_SHA256 is the
-# sha256 of the pack make free-pack builds from the release's ISO and the photos
-FREE_PACK_URL    ?= https://github.com/aap/lhde/releases/download/resources/$(FREE_PACK_NAME).zip
-FREE_PACK_SHA256  = 7d63a8910f99c543aceff4dec0b2516e362e31913a40bae000cb8fa2c758ad10
+FREE_PACK_URL    ?= $(subst $$(name),$(FREE_PACK_NAME),$(call free_conf,url))
+FREE_PACK_SHA256  = $(call free_conf,sha256)
 FREE_PACK_CACHE  ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/lhde/$(FREE_PACK_NAME).zip
-FREE_FONT_DOCS    = Arial ArialBlack ComicSansMS CourierNew FranklinGothicMedium Georgia LucidaConsole MicrosoftSansSerif \
-                    PalatinoLinotype Tahoma TimesNewRoman TrebuchetMS Verdana
 free-pack:
-	@[ -f '$(REACTOS_ISO)' ] || { echo "No $(REACTOS_ISO): ReactOS $(REACTOS_VERSION)'s boot CD (ReactOS-$(REACTOS_VERSION)-i386.iso, in the release's iso .zip, $(REACTOS_RELEASE)); make $@ REACTOS_ISO=FILE"; exit 1; }
-	@[ -d '$(FREE_WALLPAPERS)' ] || { echo "No $(FREE_WALLPAPERS): the directory of the free themes' photos (share/sources/free-wallpapers-LICENSE.txt names their Pexels pages); make $@ FREE_WALLPAPERS=DIR"; exit 1; }
-	@[ -f '$(REACTOS_SRC)/COPYING' ] && [ -d '$(REACTOS_SRC)/media/fonts/doc' ] || { echo "No ReactOS source in $(REACTOS_SRC), where the licence texts come from (its tag $(REACTOS_VERSION): https://github.com/reactos/reactos); make $@ REACTOS_SRC=DIR"; exit 1; }
-	rm -rf build/free-pack-notes $(FREE_PACK_NAME) $(FREE_PACK_NAME).zip
-	mkdir -p build/free-pack-notes/licenses/fonts
-	cp share/sources/free-pack-LICENSE.txt build/free-pack-notes/LICENSE
-	cd '$(REACTOS_SRC)' && cp COPYING COPYING.LIB COPYING3 COPYING3.LIB CREDITS $(CURDIR)/build/free-pack-notes/
-	cd '$(REACTOS_SRC)/media/fonts/doc' && cp -r $(FREE_FONT_DOCS) $(CURDIR)/build/free-pack-notes/licenses/fonts/
-	tools/lhde-pack --profile museum --sources reactos,free --medium reactos='$(REACTOS_ISO)' --medium free='$(FREE_WALLPAPERS)' \
-	    --no-local --reproducible --no-tar --zip --notes build/free-pack-notes --name $(FREE_PACK_NAME) --out . --tmp build
-	rm -rf $(FREE_PACK_NAME) build/free-pack-notes
-	@h=$$(sha256sum < $(FREE_PACK_NAME).zip | cut -d' ' -f1); \
-	echo "$(FREE_PACK_NAME).zip: $$(stat -c %s $(FREE_PACK_NAME).zip 2>/dev/null || stat -f %z $(FREE_PACK_NAME).zip) bytes, sha256 $$h"; \
-	if [ "$$h" = '$(FREE_PACK_SHA256)' ]; then echo "(the pack FREE_PACK_SHA256 names)"; \
-	else echo "(a new pack: FREE_PACK_SHA256 names $(FREE_PACK_SHA256); publish this one and set it)"; fi
+	tools/lhde-pack --free --reactos-iso '$(REACTOS_ISO)' --wallpapers '$(FREE_WALLPAPERS)' --reactos-src '$(REACTOS_SRC)' --out . --tmp build
 fetch_free = f='$(FREE_PACK_CACHE)'; sum() { sha256sum < "$$1" | cut -d' ' -f1; }; \
 	if [ -f "$$f" ] && [ "$$(sum "$$f")" = '$(FREE_PACK_SHA256)' ]; then echo "$$f (cached, sha256 checked)"; else \
 	  mkdir -p "$$(dirname "$$f")" && rm -f "$$f.part" && echo "downloading $(FREE_PACK_URL) to $$f" && \

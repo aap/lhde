@@ -21,6 +21,7 @@ under my chaotic supervision. Code review and feedback from GPT Astra.
 * luxview - image viewer
 * mupf - PDF and markdown viewer
 * luxfind - distributed filesystem index
+* luximport - install Windows files (visual styles, icons, fonts) from a disc image, a pack or a style
 
 TODO: individual screenshots
 

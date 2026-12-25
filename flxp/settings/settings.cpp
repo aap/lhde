@@ -24,6 +24,8 @@
 #include <strings.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <errno.h>
 #include <fontconfig/fontconfig.h>
 #include <algorithm>
 #include <map>
@@ -1786,11 +1788,46 @@ void advanced(HWND dlg)
     changed(dlg);
 }
 
+// Install...: the Install Windows Files wizard (luximport, beside us in bin/), run as a program of its own; when it ends, the
+// lists are read again (a style or theme it installed is offered at once)
+pid_t install_pid = -1;
+void install(HWND dlg)
+{
+    if (install_pid > 0) return;
+    std::string bin = shell::exe_dir() + "/luximport";
+    if (access(bin.c_str(), X_OK) != 0) bin = "luximport";
+    pid_t pid = fork();
+    if (pid == 0) {
+        execlp(bin.c_str(), bin.c_str(), (char*)nullptr);
+        _exit(127);
+    }
+    if (pid < 0) {
+        shell::message_box(GetParent(dlg), "Display Properties", "The Install Windows Files wizard could not start.", MB_OK | MB_ICONEXCLAMATION);
+        return;
+    }
+    install_pid = pid;
+    EnableWindow(GetDlgItem(dlg, IDC_AP_INSTALL), FALSE);
+    SetTimer(dlg, IDC_AP_INSTALL, 500, nullptr);
+}
+
 INT_PTR CALLBACK appearance_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     INT_PTR r;
     if (common(dlg, msg, lp, r)) return r;
     switch (msg) {
+    case WM_TIMER:
+        if (wp == IDC_AP_INSTALL && install_pid > 0) {
+            int st;
+            pid_t w = waitpid(install_pid, &st, WNOHANG);
+            if (w == install_pid || (w < 0 && errno != EINTR)) {
+                install_pid = -1;
+                KillTimer(dlg, IDC_AP_INSTALL);
+                EnableWindow(GetDlgItem(dlg, IDC_AP_INSTALL), TRUE);
+                styles.clear();   // what the wizard installed
+                refresh_all();
+            }
+        }
+        return TRUE;
     case WM_INITDIALOG:
         pages[2] = dlg;
         SendDlgItemMessageW(dlg, IDC_AP_STYLE, CB_SETMINVISIBLE, 16, 0);   // a scrolled list, not one as tall as the screen
@@ -1829,6 +1866,7 @@ INT_PTR CALLBACK appearance_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
         }
         case IDC_AP_ADVANCED: advanced(dlg); return TRUE;
+        case IDC_AP_INSTALL: install(dlg); return TRUE;
         }
         return FALSE;
     }
