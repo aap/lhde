@@ -68,7 +68,7 @@ run() {   # LABEL: one round
         bad "$1: f1.txt's description changed"
     kill $P 2>/dev/null; wait $P 2>/dev/null
 }
-"$TOP/build/bin/luxwm" > $T/luxwm.log 2>&1 & PW=$!
+LHWM_THEME=slate4051 "$TOP/build/bin/luxwm" > $T/luxwm.log 2>&1 & PW=$!
 wm_up() { xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; }
 wait_for 20 wm_up || echo "note: luxwm did not announce itself"
 run luxwm

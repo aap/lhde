@@ -875,6 +875,7 @@ bool wanted() { return shell::setting_flag("taskpane", false); }
 
 int height() { return H; }
 bool bottom() { return g_bottom; }
+int hang() { return HANG; }
 bool compact() { return g_compact; }
 
 void set_room(int rows)

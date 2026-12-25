@@ -4,7 +4,7 @@
 # failures. Tests that need assets skip when these are absent:
 #   ut-dump      the visual styles in $LHDE_STYLES (default: lhde-theme find styles, the
 #                Windows tree's index/styles)
-#   headless/*   Xvfb and xdotool (clipboard.sh also xclip, luxshot.sh, luxattr.sh and properties.sh getfattr and setfattr, editmenu.sh xclip, getfattr, setfattr and slate4051, luxpad.sh python3, luxview.sh xprop, xwininfo and ImageMagick, luxfind.sh getfattr and setfattr, detailsrow.sh ImageMagick, filter.sh and runas.sh setfattr
+#   headless/*   Xvfb and xdotool (clipboard.sh also xclip, luxshot.sh, luxattr.sh and properties.sh getfattr and setfattr, editmenu.sh xclip, getfattr, setfattr and slate4051, viewmenu.sh ImageMagick and slate4051, luxpad.sh python3, luxview.sh xprop, xwininfo and ImageMagick, luxfind.sh getfattr and setfattr, detailsrow.sh ImageMagick, filter.sh and runas.sh setfattr
 #   headless/*   Xvfb and xdotool (clipboard.sh also xclip, luxshot.sh, luxattr.sh and properties.sh getfattr and setfattr, luxpad.sh python3, luxview.sh xprop, xwininfo and ImageMagick, mupf.sh and mupfmd.sh mupf (MuPDF), python3 and ImageMagick, mupftabs.sh mupf and python3, mupfheader.sh the same and xwininfo, an imported Longhorn style (picom for the glass), detailsrow.sh ImageMagick, filter.sh and runas.sh setfattr
 #                and the jade4074 style, alttab.sh xprop, xwininfo and ImageMagick, sidebar.sh xprop, xwininfo, xwd and ImageMagick, startmenu.sh xprop and python3, menushadow.sh
 #                xwininfo, xwd, xsetroot, xterm, python3 and ImageMagick, starticon.sh xprop and ImageMagick (luna when imported),
@@ -168,6 +168,9 @@ else
     # the 4051 task band's editor closed by a right click: the menu first, then the save's error box, the window taking clicks
     tests/headless/editmenu.sh "$2" > "$T/editmenu.log" 2>&1; rc=$?
     result "headless/editmenu.sh$(grep -m1 '^skip' "$T/editmenu.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/editmenu.log"
+    # the Longhorn frame's view choice in the command bar's Views drop-down, no view button at the pane's foot (view_menu)
+    tests/headless/viewmenu.sh "$1" > "$T/viewmenu.log" 2>&1; rc=$?
+    result "headless/viewmenu.sh$(grep -m1 '^skip' "$T/viewmenu.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/viewmenu.log"
     # every IDC_ cursor as the X cursor theme's double arrows and kin (XFixes reads back the one shown)
     tests/headless/cursors.sh "$2" > "$T/cursors.log" 2>&1; result headless/cursors.sh $? "$T/cursors.log"
     # the size grip in luxpad's status bar and its scroll bars' corner: 4074's dots under jade4074, the double arrow, a drag sizes

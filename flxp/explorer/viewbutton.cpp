@@ -30,6 +30,7 @@ struct Inst {
     HWND strip = nullptr;
     browser::Browser* b = nullptr;
     int hot = -1, down = -1;           // the part under the pointer, pressed: 0 the left part, 1 the arrows
+    bool open_up = false;              // set_open_up
 };
 static std::vector<Inst*> g_all;
 static Inst* g_in;                     // the one whose window has a message
@@ -352,8 +353,9 @@ static void open_popup(Inst* in)
         registered = true;
     }
     load_all();
-    // beside the arrows, from the button's top; kept on the screen
-    POINT at = { BTN_X + LEFT_W, BTN_Y };
+    // beside the arrows, from the button's top (4074); upwards to the button's bottom over a task band at the bottom,
+    // so that the band's preview, which hangs above the band beside the strip, is never under the popup; kept on the screen
+    POINT at = { BTN_X + LEFT_W, in->open_up ? BTN_Y + BTN_H - POP_H : BTN_Y };
     ClientToScreen(in->strip, &at);
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
     if (at.x + POP_W > sw) at.x = sw - POP_W;
@@ -365,6 +367,7 @@ static void open_popup(Inst* in)
     g_pop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"flxp_viewslider", nullptr, WS_POPUP,   // (no WS_BORDER: the toolkit would hand it to the window manager)
                             at.x, at.y, POP_W, POP_H, GetAncestor(in->strip, GA_ROOT), nullptr, nullptr, nullptr);
     ShowWindow(g_pop, SW_SHOWNA);
+    SetWindowPos(g_pop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // above the frame and all it holds
     HWND pop = g_pop;
     MSG msg;
     while (IsWindow(pop) && GetMessageW(&msg, nullptr, 0, 0)) {   // a small modal loop, as a menu's
@@ -476,6 +479,11 @@ void destroy(HWND strip)
         delete in;
         return;
     }
+}
+
+void set_open_up(HWND strip, bool up)
+{
+    for (Inst* in : g_all) if (in->strip == strip) in->open_up = up;
 }
 
 void changed(browser::Browser& b)

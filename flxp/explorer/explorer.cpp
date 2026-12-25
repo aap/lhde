@@ -992,6 +992,14 @@ static void open_item(int i)
 
 static HWND g_viewstrip;   // 4074's view button under the left pane (the Longhorn frame; viewbutton.h)
 
+// Where the Longhorn frame's view choice lives (flxp.ini view_menu): toolbar (the default), the command bar's Views
+// drop-down (Details, Tiles, Icons) and its Zoom slider only, as build 4051 had it: 4051's Explorer has no view control
+// under the left pane, its preview hangs over the pane's top instead (the reference shots lh4051-152329, -152336); pane
+// adds 4074's view button at the bottom of the left pane (4074's own place for it, which has no such drop-down), as it
+// was. Under the 4074 looks and the vision header the toolbar's choice is the user's (one place, and the pane's foot
+// stays clear of the task band's preview), not 4074's: a taste choice, so it is a setting.
+static bool want_viewstrip() { return shell::setting("view_menu", "toolbar") == "pane"; }
+
 static void layout()
 {
     RECT rc; GetClientRect(g.frame, &rc);
@@ -1036,14 +1044,16 @@ static void layout()
         SetWindowPos(g.taskband, nullptr, 0, bottom, rc.right, taskpane::height(), SWP_NOZORDER);
     }
     int x = 0;
-    // 4074's view button: a strip at the bottom of the left pane (the tree's or the places pane's); with the band under the
-    // list it stays clear of the 14 rows the band's preview hangs over, and the pane runs on under it to the band
+    // 4074's view button (view_menu = pane): a strip at the bottom of the left pane (the tree's or the places pane's); with
+    // the band under the list it stays clear of the rows the band's preview may hang over (taskpane::hang: 14 left the
+    // button's lower edge under a picture's shadow), and the pane runs on under it to the band
     HWND vb = g_viewstrip;
     bool left = g.show_folders || places::window() || g.placesbar;
-    int hang = band_bottom ? 14 : 0;
+    int hang = band_bottom ? taskpane::hang() : 0;
     int pane_bottom = vb && left ? bottom - hang - viewbutton::STRIP_H : bottom;
     int pane_end = band_bottom ? bottom : pane_bottom;   // where the tree or the places pane ends
     if (vb) {
+        viewbutton::set_open_up(vb, band_bottom);
         if (left) SetWindowPos(vb, HWND_TOP, 0, pane_bottom, g.tree_width, viewbutton::STRIP_H, 0);
         ShowWindow(vb, left ? SW_SHOW : SW_HIDE);
     }
@@ -1463,7 +1473,7 @@ static void create_children(HWND frame)
         ModifyMenuW(bars, 1, MF_BYPOSITION | MF_STRING | MF_UNCHECKED, ID_TB_ADDRESS, L"&Address Bar");
         // 4051: the menu band and a small toolbar share one coloured row
         lhtool::create();
-        g_viewstrip = viewbutton::create(frame, g);   // 4074: the view button at the bottom of the left pane
+        if (want_viewstrip()) g_viewstrip = viewbutton::create(frame, g);   // 4074: the view button at the bottom of the left pane
     }
     if (getenv("FLXP_DEBUG")) {
         for (int i = 0; i < 2; i++) {
@@ -2344,7 +2354,7 @@ static void set_frame_mode(bool lh)
         SendMessageW(g.rebar, RB_SHOWBAND, (WPARAM)SendMessageW(g.rebar, RB_IDTOINDEX, IDC_ADDRESS, 0), FALSE);
         ModifyMenuW(bars, 1, MF_BYPOSITION | MF_STRING | MF_UNCHECKED, ID_TB_ADDRESS, L"&Address Bar");
         lhtool::create();
-        if (!g_viewstrip) g_viewstrip = viewbutton::create(frame, g);
+        if (!g_viewstrip && want_viewstrip()) g_viewstrip = viewbutton::create(frame, g);
         header::set_history(!g.back.empty(), !g.forward.empty());
         if (g.folder) header::set_folder(g.folder);
         sync_active();

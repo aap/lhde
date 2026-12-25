@@ -24,5 +24,8 @@ enum { STRIP_H = 25 };                        // the strip it sits in: 2 + the 2
 HWND create(HWND parent, browser::Browser& b);
 void destroy(HWND strip);
 void changed(browser::Browser& b);            // the view changed: the button's picture (a view listener does it)
+// the popup opens upwards, ending at the button's bottom, instead of 4074's downwards from its top: the host says so
+// when something of its own lies under the strip (the Explorer's task band at the bottom, whose preview hangs above it)
+void set_open_up(HWND strip, bool up);
 
 }

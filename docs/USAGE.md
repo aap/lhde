@@ -794,7 +794,10 @@ In the Longhorn frame (and the Longhorn file dialog) the Explorer's list has bui
 | Tiles | 32-96 px | the image at the left, the name and, from 48 px, two grey "Label: value" lines right of it (a folder its Type; a picture Dimensions and Type; a drive Percent Full and Free Space; another file Type and Size); 218 x 56 at 48 px |
 | Icons | 16-256 px | the image above, the name below (two lines, then an ellipsis); Large 128-256, Medium 48-128, Small 16-48 |
 
-The view button at the bottom of the left pane (the Explorer's and the file dialog's) is 4074's: its left part shows the view's
+The Explorer chooses its view in one place, the command bar's Views drop-down (Details, Tiles, Icons, Hide File Names, Show
+Thumbnails) with its Zoom slider beside it, as build 4051 did: 4051's Explorer has no view control under the left pane.
+`view_menu = pane` in `flxp.ini` (default `toolbar`) adds 4074's view button at the bottom of the left pane, which 4074 had in
+that place; the file dialog, which has no command bar, always has it. The view button is 4074's: its left part shows the view's
 picture and goes to the next view (Details, Tiles, Icons, each at the size it had last); its arrows open the slider, a white popup
 with the five stops' pictures (Details, Tiles, Large, Medium, Small Icons) beside a vertical slider. Dragging the thumb (or
 Up/Down) sizes the view as it moves, growing downwards through Details and Tiles, then jumping to 256 px at Large Icons and
@@ -949,7 +952,7 @@ above 87 rows expands it, below compacts it (`taskpane_compact`, `taskpane_heigh
 `thumbnails` and `thumbnails_network` settings as the views; without them the icon shows. The theme puts the band at the top
 or the bottom (`Explorer.taskpane`): the 5048 and 5112 themes have it under the list and the left pane, across the window's width,
 which comes close to Vista's details pane; there it is the same band mirrored, the picture hanging above it over the left pane
-(whose view button moves up out of its way) and its top edge dragging it.
+(whose view button, with `view_menu = pane`, moves up out of its way and opens its slider upwards) and its top edge dragging it.
 
 The task band's keys: the theme says where it goes (`Explorer.taskpane = top | bottom`); `flxp.ini` holds the user's choices,
 all spelled `taskpane*`: `taskpane` (shown, `0 | 1`), `taskpane_compact` (`0 | 1`), `taskpane_height` (the expanded rows,

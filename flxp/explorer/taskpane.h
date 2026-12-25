@@ -44,6 +44,7 @@ struct Callbacks {
 bool wanted();                       // taskpane= (flxp.ini, FLXP_TASKPANE, --taskpane): default off
 int height();                        // the band's rows (compact: 48; expanded: taskpane_height)
 bool bottom();                       // the band goes under the list (Explorer.taskpane = bottom), else under the command bar
+int hang();                          // the rows the preview may hang out of the band (over the left pane)
 // 4051's Preview: expanded (126 rows below the command bar by default, dragged
 // between 126 and 246) or compact (48; 4051's 150 / 270 / 72 less the command
 // bar's 24); remembered as taskpane_compact, the expanded height as

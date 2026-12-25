@@ -5,6 +5,11 @@ fixes it; an item found wrong or decided against leaves with a one-line reason i
 file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may already be done.
 
 ## Explorer (flxp)
+- 2026-12-25 The 4051 command bar's "Views" tooltip stays up over the Views drop-down's menu once it opens (lab, slate4051).
+- 2026-12-25 The Views drop-down offers Details, Tiles, Icons; the five stops of 4074's slider (Large, Medium, Small Icons) are only
+  Ctrl+3..5 and the Zoom slider now that view_menu = toolbar hides the pane's view button (a stops section in it, if wanted).
+- 2026-12-25 LISTVIEW_TrackMouse (wine's list view: after a press, until a move or the release) peeks without waiting: it spins a core
+  while a box or menu runs inside it (seen with the band's editor before its save was deferred).
 - 2026-11-16 flxp never sets NO_HEADER_PIXMAP (dwmapi's DWMWA_FLXP_FRAME_FLAGS masks bit 4 off), so under jade4074/slate4074 luxwm
   renders a _LHWM_HEADER_PIXMAP for the navbar header, which draws itself, on every focus change and resize (CLIENT-PROTOCOL.md says it does).
 - 2026-11-16 aap: in Details only the area around an unselected row's text counts as the file (hover, click), a selected one's whole row
