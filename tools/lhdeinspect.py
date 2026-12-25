@@ -430,6 +430,9 @@ def inspect(path, W, tmpdir=None, only=None, name=None):
     if not os.path.exists(path):
         L.die('%s: no such file' % path)
     kind = kind_of(path)
+    if not tmpdir:   # a disc image's WIM can be a gigabyte: on disk (~/.cache/lhde), not in a /tmp that may be memory
+        tmpdir = cache_dir()
+        os.makedirs(tmpdir, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix='.lhde-inspect-', dir=tmpdir)
     try:
         cand = Candidate(path, kind, W, tmp, name)
