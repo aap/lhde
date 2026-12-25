@@ -29,6 +29,7 @@
 #define IDC_AP_SIZE        1243
 #define IDC_AP_EFFECTS     1244
 #define IDC_AP_ADVANCED    1245
+#define IDC_AP_INSTALL     1249
 
 /* Shell: the Longhorn extras; "where it comes from" texts are value id + 20 */
 #define IDC_AP_FRAME    1201
