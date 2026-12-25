@@ -818,6 +818,12 @@ My Computer > Local Disk (/) > home > you > Documents; the default is `breadcrum
 View > Show in Groups (`groups = 1` in `flxp.ini`) groups Tiles and Icons by type, under the theme's group headers (4074's
 GROUPHEADER band with the title and its count, the collapse button at the right end; a click on a header folds the group).
 
+Selecting with the mouse: a click selects one item, Ctrl+click adds or removes one, Shift+click selects the items from the
+last one clicked to this one in list order, in every view, and Ctrl+Shift+click selects the rectangle between the two in the
+icon views (Icons, Tiles) and adds the range in Details and List. XP selected the rectangle on Shift+click in its icon views; the
+linear range there is lhde's choice. Shift with the arrow keys still selects XP's rectangle in the icon views. The same holds in
+XP's frame and in the file dialog.
+
 Hide File Names (View menu) shows Icons without names, in cells hugging the images; it belongs to the folder and to Icons: Details
 and Tiles always show the names, and the names stay hidden when the folder comes back to Icons.
 

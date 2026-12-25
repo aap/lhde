@@ -2,7 +2,7 @@
 // LV_VIEW_TILE over the icon layout, LVM_SET/GETTILEVIEWINFO's lines,
 // LVM_SET/GETTILEINFO with subitems beyond the columns, the rectangles of a
 // tile, LVS_EX_HIDELABELS, XP's tiles (a label margin: comctl32 6.0's layout,
-// autosized). Needs a display (make check runs it under Xvfb).
+// autosized), Shift+click's range and Ctrl+Shift+click's block. Needs a display (make check runs it under Xvfb).
 #include <stdio.h>
 #include <string.h>
 #include "w32/w32.h"
@@ -151,6 +151,66 @@ int main()
     SendMessageW(lv, LVM_SETVIEW, LV_VIEW_ICON, 0);
     DWORD sp = (DWORD)SendMessageW(lv, LVM_GETITEMSPACING, FALSE, 0);
     check("icon spacing back after xp tiles", 110, LOWORD(sp));
+
+    // Shift+click selects the items between the mark and the clicked one in list
+    // order in every view; Ctrl+Shift+click the rectangle between them in the icon
+    // views (XP's Shift+click there; the swap is the user's choice, listview.c)
+    HWND sl = CreateWindowExW(0, WC_LISTVIEWW, nullptr, WS_CHILD | WS_VISIBLE | LVS_ICON | LVS_AUTOARRANGE, 0, 0, 400, 400, top, nullptr, nullptr, nullptr);
+    SendMessageW(sl, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)il);
+    c = {};
+    c.mask = LVCF_TEXT | LVCF_WIDTH; c.cx = 100; c.pszText = (LPWSTR)L"Name";
+    SendMessageW(sl, LVM_INSERTCOLUMNW, 0, (LPARAM)&c);
+    for (int i = 0; i < 12; i++) {
+        wchar_t name[8] = { L'i', L't', L'e', L'm', (wchar_t)(L'a' + i), 0 };
+        LVITEMW it = {};
+        it.mask = LVIF_TEXT; it.iItem = i; it.pszText = name;
+        SendMessageW(sl, LVM_INSERTITEMW, 0, (LPARAM)&it);
+    }
+    SendMessageW(sl, LVM_SETICONSPACING, 0, MAKELPARAM(90, 80));
+    SendMessageW(sl, LVM_ARRANGE, LVA_DEFAULT, 0);
+    auto click = [&](int item, WPARAM keys) {
+        RECT r = {};
+        r.left = LVIR_LABEL;
+        SendMessageW(sl, LVM_GETITEMRECT, item, (LPARAM)&r);
+        LPARAM at = MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        SendMessageW(sl, WM_LBUTTONDOWN, MK_LBUTTON | keys, at);
+        SendMessageW(sl, WM_LBUTTONUP, keys, at);
+    };
+    auto selected = [&]() {
+        long bits = 0;
+        for (int i = 0; i < 12; i++)
+            if (SendMessageW(sl, LVM_GETITEMSTATE, i, LVIS_SELECTED)) bits |= 1L << i;
+        return bits;
+    };
+    RECT r0 = {}, r1 = {};
+    r0.left = r1.left = LVIR_BOUNDS;
+    SendMessageW(sl, LVM_GETITEMRECT, 0, (LPARAM)&r0);
+    SendMessageW(sl, LVM_GETITEMRECT, 1, (LPARAM)&r1);
+    check("icons: a row of several", 1, r1.top == r0.top);
+    int per_row = 0;
+    for (int i = 0; i < 12; i++) {
+        RECT ri = {};
+        ri.left = LVIR_BOUNDS;
+        SendMessageW(sl, LVM_GETITEMRECT, i, (LPARAM)&ri);
+        if (ri.top == r0.top) per_row++;
+    }
+    check("icons: four to a row", 4, per_row);
+    long range = 0;
+    for (int i = 2; i <= 7; i++) range |= 1L << i;
+    click(2, 0);
+    click(7, MK_SHIFT);
+    check("icons: Shift+click 2..7 in list order", range, selected());
+    // items 2 and 7 are columns 2 and 3 of rows 0 and 1: the block is 2, 3, 6, 7
+    click(2, 0);
+    click(7, MK_SHIFT | MK_CONTROL);
+    check("icons: Ctrl+Shift+click the block", (1L << 2) | (1L << 3) | (1L << 6) | (1L << 7), selected());
+    SendMessageW(sl, LVM_SETVIEW, LV_VIEW_DETAILS, 0);
+    click(2, 0);
+    click(7, MK_SHIFT);
+    check("details: Shift+click 2..7", range, selected());
+    click(9, MK_CONTROL);
+    click(11, MK_SHIFT | MK_CONTROL);
+    check("details: Ctrl+Shift+click adds the range", range | (1L << 9) | (1L << 10) | (1L << 11), selected());
 
     DestroyWindow(top);
     printf("%d checks, %d failed\n", checks, fails);

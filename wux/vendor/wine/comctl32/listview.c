@@ -4204,11 +4204,14 @@ static BOOL LISTVIEW_AddGroupSelection(LISTVIEW_INFO *infoPtr, INT nItem)
  * PARAMETER(S):
  * [I] infoPtr : valid pointer to the listview structure
  * [I] nItem : item index
+ * [I] block : flxp: select the rectangle between the mark and nItem in the
+ *             icon views (comctl32's own rule for them) rather than the
+ *             items between the two in list order
  *
  * RETURN:
  * None
  */
-static void LISTVIEW_SetGroupSelection(LISTVIEW_INFO *infoPtr, INT nItem)
+static void LISTVIEW_SetGroupSelection(LISTVIEW_INFO *infoPtr, INT nItem, BOOL block)
 {
     INT nFirst = -1, nLast = -1;
     RANGES selection;
@@ -4221,7 +4224,7 @@ static void LISTVIEW_SetGroupSelection(LISTVIEW_INFO *infoPtr, INT nItem)
     item.state = LVIS_SELECTED; 
     item.stateMask = LVIS_SELECTED;
 
-    if ((infoPtr->uView == LV_VIEW_LIST) || (infoPtr->uView == LV_VIEW_DETAILS))
+    if (!block || (infoPtr->uView == LV_VIEW_LIST) || (infoPtr->uView == LV_VIEW_DETAILS))
     {
 	if (infoPtr->nSelectionMark == -1)
 	{
@@ -4344,7 +4347,7 @@ static BOOL LISTVIEW_KeySelection(LISTVIEW_INFO *infoPtr, INT nItem, BOOL space)
     else
     {
       if (wShift)
-        LISTVIEW_SetGroupSelection(infoPtr, nItem);
+        LISTVIEW_SetGroupSelection(infoPtr, nItem, TRUE);
       else if (wCtrl)
       {
         LVITEMW lvItem;
@@ -11288,7 +11291,19 @@ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, IN
     }
     else
     {
-      if ((wKey & MK_CONTROL) && (wKey & MK_SHIFT))
+      /* flxp: XP's list view selects geometrically in the icon views: Shift+click
+         takes the rectangle between the mark and the item there (and the items
+         between the two in list order in Details and List), Ctrl+Shift+click adds
+         the items between them in list order. By the user's choice Shift+click
+         selects the range in list order in every view, and Ctrl+Shift+click takes
+         XP's rectangle in the icon views (adds the range in Details and List, as
+         XP does). Shift with the arrow keys keeps XP's rule. */
+      if ((wKey & MK_CONTROL) && (wKey & MK_SHIFT) &&
+          infoPtr->uView != LV_VIEW_LIST && infoPtr->uView != LV_VIEW_DETAILS)
+      {
+        LISTVIEW_SetGroupSelection(infoPtr, nItem, TRUE);
+      }
+      else if ((wKey & MK_CONTROL) && (wKey & MK_SHIFT))
       {
         if (bGroupSelect)
 	{
@@ -11320,7 +11335,7 @@ static LRESULT LISTVIEW_LButtonDown(LISTVIEW_INFO *infoPtr, WORD wKey, INT x, IN
       }
       else  if (wKey & MK_SHIFT)
       {
-        LISTVIEW_SetGroupSelection(infoPtr, nItem);
+        LISTVIEW_SetGroupSelection(infoPtr, nItem, FALSE);
       }
       else
       {

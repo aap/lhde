@@ -91,6 +91,7 @@ dialog (below), Enter runs, Esc closes.
 | Alt+Enter | Properties |
 | Shift+F10, the Menu key | the selection's context menu |
 | Ctrl+A | select all |
+| Ctrl+click, Shift+click, Ctrl+Shift+click | add or remove one item; the items from the last one clicked to this one in list order (every view); in the icon views the rectangle between the two, in Details and List the range added to the selection |
 | Ctrl+X, Ctrl+C, Ctrl+V | cut, copy, paste files |
 | Esc in the Filter box | empties it (the filter goes) |
 | Enter, Esc in the address bar | go, cancel |
