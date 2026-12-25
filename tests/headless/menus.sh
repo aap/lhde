@@ -4,7 +4,7 @@
 # outside an open menu ends it and goes on to the window under the pointer, which is activated and acts on it: a right
 # click on another program's window opens that window's menu, one on the same window or another window of the same
 # program likewise; Escape ends a menu; luxwm's window menu (Alt+Space) the same way. luxshell's menus when luxshell
-# comes up (skipped otherwise). First flxp-desktop's context menu on a desktop without windows: from its submenu's item down
+# comes up (skipped otherwise). A menu whose window is lost under its loop leaves no pointer grab and ends on a key. First flxp-desktop's context menu on a desktop without windows: from its submenu's item down
 # onto the next item, the submenu closes and the menu stays.
 # Needs Xvfb and xdotool. Usage: tests/headless/menus.sh [:DISPLAY]
 D=${1:-:76}
@@ -125,6 +125,27 @@ else
     else
         bad "Alt+Space: no window menu"
     fi
+    # the safety net (wux/win/window.cpp rescue_key): a menu whose window is lost under its loop (destroyed, hidden, as a
+    # popup lost with its owner) leaves no grab behind (another program's window gets a click) and ends on any key
+    for how in destroy hide; do
+        MENUCLICK_LOSE=$how "$B" C 400 400 > $T/c.log 2>$T/c.err & PC=$!
+        WC=$(wait_window 30 --name '^C$')
+        if [ -z "$WC" ]; then bad "lost menu ($how): no window C"; kill $PC 2>/dev/null; continue; fi
+        mark c
+        click $WC 50 50 3; expect "lost menu ($how)" c "open C"; expect "lost menu ($how)" c "lose C $how"
+        xdotool key x
+        expect "lost menu ($how): a key ends the loop" c "end C 0"
+        if grep -q "wux: a key with no menu window up ended a menu loop" $T/c.err; then ok "lost menu ($how): said so"
+        else bad "lost menu ($how): no trace line (stderr: $(tr '\n' '|' < $T/c.err))"; fi
+        mark c
+        click $WC 60 70 1; expect "lost menu ($how): C takes clicks after" c "down C L 60 70"
+        mark c; mark b
+        click $WC 50 50 3; expect "lost menu ($how), again" c "lose C $how"
+        click $WB 90 90 1
+        expect "lost menu ($how): no grab left, B gets a click" b "down B L 90 90"
+        expect "lost menu ($how): the click on B ends it" c "end C 0"
+        kill $PC 2>/dev/null; wait $PC 2>/dev/null
+    done
 fi
 kill $PA $PB 2>/dev/null; wait $PA $PB 2>/dev/null
 kill $PW 2>/dev/null; wait $PW 2>/dev/null

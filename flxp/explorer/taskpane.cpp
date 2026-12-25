@@ -114,6 +114,10 @@ std::vector<Swatch> g_swatches;
 HWND g_edit;                           // the open editor (a row's), or null
 std::string g_edit_id, g_edit_raw, g_edit_path;
 bool g_edit_closing;
+// a value kept from an editor that closed while a mode held the capture, saved when the mode is over (save_kept)
+struct Kept { std::string path, id, text; };
+std::vector<Kept> g_kept;
+enum { TIMER_SAVE = 0x5a7e };
 int g_hot = -1;                        // link index, -2 = more, -3 = all properties, ROW_HOT - i = row i
 bool g_tracking;
 enum { F_NUMBER, F_ITEMS, F_INFOLDER, F_TITLE, F_LINE, F_TASK, F_TASK_U, F_LINE_U, F_COUNT };
@@ -659,6 +663,15 @@ int hit(POINT p)
 
 // ---- the row editor -----------------------------------------------------------------
 
+// the values kept from closed editors, saved now (the item's write and, when it fails, its error box)
+void save_kept()
+{
+    if (g_wnd) KillTimer(g_wnd, TIMER_SAVE);
+    std::vector<Kept> kept;
+    kept.swap(g_kept);
+    for (const Kept& k : kept) if (g_cb.edit) g_cb.edit(k.path, k.id, k.text);
+}
+
 void close_editor(bool keep)
 {
     if (!g_edit || g_edit_closing) return;
@@ -675,7 +688,15 @@ void close_editor(bool keep)
     std::string id = g_edit_id, raw = g_edit_raw, path = g_edit_path;
     DestroyWindow(e);
     g_edit_closing = false;
-    if (keep && text != raw && g_cb.edit) g_cb.edit(path, id, text);
+    if (!keep || text == raw || !g_cb.edit) return;
+    // The editor closes when the focus leaves it, often for a click that starts a mode: a right click on a file (the
+    // list's mouse tracking, then its context menu), a menu. Saving there would run the write's error box (a value the
+    // file system does not keep) inside that mode's loop, under its capture and pointer grab: the box half drawn under
+    // the menu, the menu coming back after the box, the window disabled by a box the user may not see. So the value
+    // waits until no capture is held (save_kept, on a timer), and then is saved as from the band itself.
+    g_kept.push_back(Kept{ path, id, text });
+    if (GetCapture() || !g_wnd) { if (g_wnd) SetTimer(g_wnd, TIMER_SAVE, 50, nullptr); }
+    else save_kept();
 }
 
 LRESULT CALLBACK edit_subclass(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR)
@@ -838,6 +859,12 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP + 0x32:                     // the editor lost the focus
         if (g_edit && GetFocus() != g_edit) close_editor(true);
         return 0;
+    case WM_TIMER:
+        if (wp == TIMER_SAVE) {
+            if (!GetCapture()) save_kept();     // the mode the editor closed for is over
+            return 0;
+        }
+        break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -894,6 +921,7 @@ HWND create(HWND frame, const Callbacks& cb)
 void destroy()
 {
     close_editor(false);
+    save_kept();
     if (g_hang) DestroyWindow(g_hang);
     if (g_wnd) DestroyWindow(g_wnd);
     g_wnd = g_hang = nullptr;

@@ -11,10 +11,11 @@
  
  WINE_DEFAULT_DEBUG_CHANNEL(menu);
  WINE_DECLARE_DEBUG_CHANNEL(accel);
-@@ -168,6 +172,13 @@
+@@ -168,6 +172,14 @@
   * be tracked at the same time.  */
  static HWND top_popup;
  static HMENU top_popup_hmenu;
++static MTRACKER *tracking_mt;   /* flxp: the menu loop running now (below) */
 +/* flxp: the mnemonics of the menus being tracked are underlined, as XP's are: a menu opened from the keyboard
 + * (the last input was a key press), and every submenu of it; SPI_GETKEYBOARDCUES underlines them always */
 +static BOOL menu_cues;
@@ -25,7 +26,7 @@
  
    /* Flag set by EndMenu() to force an exit from menu tracking */
  static BOOL fEndMenu = FALSE;
-@@ -345,9 +356,9 @@
+@@ -345,9 +357,9 @@
  /***********************************************************************
   *           get_menu_font
   */
@@ -36,7 +37,7 @@
  
      HFONT ret = bold ? hMenuFontBold : hMenuFont;
  
-@@ -814,6 +825,72 @@
+@@ -814,6 +826,72 @@
  }
  
  
@@ -109,7 +110,7 @@
  /***********************************************************************
   *           MENU_GetBitmapItemSize
   *
-@@ -1005,6 +1082,18 @@
+@@ -1005,6 +1083,18 @@
      /* handle fontsize > bitmap_height */
      top = (h>bm.bmHeight) ? rect->top+(h-bm.bmHeight)/2 : rect->top;
      left=rect->left;
@@ -128,7 +129,7 @@
      rop=((lpitem->fState & MF_HILITE) && !IS_MAGIC_BITMAP(hbmToDraw)) ? NOTSRCCOPY : SRCCOPY;
      if ((lpitem->fState & MF_HILITE) && lpitem->hbmpItem)
          SetBkColor(hdc, GetSysColor(COLOR_HIGHLIGHT));
-@@ -1019,7 +1108,7 @@
+@@ -1019,7 +1109,7 @@
   * Calculate the size of the menu item and store it in lpitem->rect.
   */
  static void MENU_CalcItemSize( HDC hdc, MENUITEM *lpitem, HWND hwndOwner,
@@ -137,7 +138,7 @@
  {
      WCHAR *p;
      UINT check_bitmap_width = GetSystemMetrics( SM_CXMENUCHECK );
-@@ -1073,12 +1162,39 @@
+@@ -1073,12 +1163,39 @@
  
      if (lpitem->fType & MF_SEPARATOR)
      {
@@ -177,7 +178,7 @@
      itemheight = 0;
      lpitem->xTab = 0;
  
-@@ -1185,6 +1301,8 @@
+@@ -1185,6 +1302,8 @@
      start = 0;
  
      lppop->textOffset = 0;
@@ -186,7 +187,7 @@
  
      while (start < lppop->nItems)
      {
-@@ -1204,7 +1322,7 @@
+@@ -1204,7 +1323,7 @@
                  if (i != start) break;
              }
  
@@ -195,7 +196,7 @@
  	    lppop->items_rect.right = max( lppop->items_rect.right, lpitem->rect.right );
  	    orgY = lpitem->rect.bottom;
  	    if (IS_STRING_ITEM(lpitem->fType) && lpitem->xTab)
-@@ -1236,10 +1354,14 @@
+@@ -1236,10 +1355,14 @@
  
      lppop->nTotalHeight = lppop->items_rect.bottom;
  
@@ -214,7 +215,7 @@
  
      /* Adjust popup height if it exceeds maximum */
      if (lppop->Height >= max_height)
-@@ -1302,7 +1424,7 @@
+@@ -1302,7 +1425,7 @@
  
  	    TRACE("calling MENU_CalcItemSize org=(%d, %d)\n", orgX, orgY );
  	    debug_print_menuitem ("  item: ", lpitem, "");
@@ -223,7 +224,7 @@
  
  	    if (lpitem->rect.right > lppop->items_rect.right)
  	    {
-@@ -1412,6 +1534,63 @@
+@@ -1412,6 +1535,63 @@
      SelectObject( hdcMem, hOrigBitmap );
      DeleteDC( hdcMem );
  }
@@ -287,7 +288,7 @@
  /***********************************************************************
   *           MENU_DrawMenuItem
   *
-@@ -1425,6 +1604,7 @@
+@@ -1425,6 +1605,7 @@
      int bkgnd;
      UINT arrow_bitmap_width = 0, arrow_bitmap_height = 0;
      HRGN old_clip = NULL, clip;
@@ -295,7 +296,7 @@
  
      debug_print_menuitem("MENU_DrawMenuItem: ", lpitem, "");
  
-@@ -1450,6 +1630,11 @@
+@@ -1450,6 +1631,11 @@
  
      SystemParametersInfoW (SPI_GETFLATMENU, 0, &flat_menu, 0);
      bkgnd = (menuBar && flat_menu) ? COLOR_MENUBAR : COLOR_MENU;
@@ -307,7 +308,7 @@
    
        /* Setup colors */
  
-@@ -1517,16 +1702,134 @@
+@@ -1517,16 +1703,134 @@
  	      dis.hDC, wine_dbgstr_rect( &dis.rcItem));
          old_bk = GetBkColor( hdc );
          old_text = GetTextColor( hdc );
@@ -444,7 +445,7 @@
      if (menuBar && (lpitem->fType & MF_SEPARATOR)) goto done;
  
      if (lpitem->fState & MF_HILITE)
-@@ -1540,8 +1843,8 @@
+@@ -1540,8 +1844,8 @@
          }
          else
          {
@@ -455,7 +456,7 @@
              else
                  FillRect(hdc, &rect, GetSysColorBrush(COLOR_HIGHLIGHT));
          }
-@@ -1702,6 +2005,7 @@
+@@ -1702,6 +2006,7 @@
  	UINT uFormat = (menuBar) ?
  			DT_CENTER | DT_VCENTER | DT_SINGLELINE :
  			DT_LEFT | DT_VCENTER | DT_SINGLELINE;
@@ -463,7 +464,7 @@
  
          if( !(menu->dwStyle & MNS_CHECKORBMP))
              rect.left += menu->textOffset;
-@@ -1770,6 +2074,7 @@
+@@ -1770,6 +2075,7 @@
      }
  
  done:
@@ -471,7 +472,7 @@
      ExtSelectClipRgn( hdc, old_clip, RGN_COPY );
      if (old_clip) DeleteObject( old_clip );
  }
-@@ -1804,7 +2109,14 @@
+@@ -1804,7 +2110,14 @@
  	    BOOL flat_menu = FALSE;
  
  	    SystemParametersInfoW (SPI_GETFLATMENU, 0, &flat_menu, 0);
@@ -487,7 +488,7 @@
  		FrameRect(hdc, &rect, GetSysColorBrush(COLOR_BTNSHADOW));
  	    else
  		DrawEdge (hdc, &rect, EDGE_RAISED, BF_RECT);
-@@ -2327,6 +2639,8 @@
+@@ -2327,6 +2640,8 @@
  	    if (!(item->fType & MF_POPUP) ||
  		!(item->fState & MF_MOUSESELECT)) return;
  	    item->fState &= ~MF_MOUSESELECT;
@@ -496,7 +497,7 @@
  	    hsubmenu = item->hSubMenu;
  	} else return;
  
-@@ -2394,6 +2708,7 @@
+@@ -2394,6 +2709,7 @@
          item->rect = rect;
  
      item->fState |= MF_MOUSESELECT;
@@ -504,7 +505,7 @@
  
      if (IS_SYSTEM_MENU(menu))
      {
-@@ -2418,13 +2733,15 @@
+@@ -2418,13 +2734,15 @@
  	{
  	    /* The first item in the popup menu has to be at the
  	       same y position as the focused menu item */
@@ -524,12 +525,20 @@
  	}
  	else
  	{
-@@ -3032,6 +3349,30 @@
+@@ -2472,6 +2790,8 @@
+     POPUPMENU *menu;
+     menu = top_popup_hmenu ? MENU_GetMenu( top_popup_hmenu ) : NULL;
+     if (menu && (hwnd == menu->hWnd || hwnd == menu->hwndOwner)) EndMenu();
++    /* flxp: a loop whose popup was destroyed under it (the popup's WM_DESTROY cleared top_popup) ends through its owner */
++    else if (!menu && tracking_mt && hwnd == tracking_mt->hOwnerWnd) EndMenu();
+ }
+ 
+ /***********************************************************************
+@@ -3032,6 +3352,63 @@
      set_capture_window( 0, GUI_INMENUMODE, NULL );
  }
  
-+/* flxp: the tracker of the menu loop running now, for MENU_HitsTracking */
-+static MTRACKER *tracking_mt;
++/* flxp: tracking_mt (declared above): the tracker of the menu loop running now, for MENU_HitsTracking */
 +
 +/* flxp: whether a press at this screen point belongs to the menus being tracked, as MENU_ButtonDown decides it (an
 + * item, anywhere on a popup, the system menu's button): wux's capture asks before the press is queued, while the pointer
@@ -552,10 +561,44 @@
 +    return ht == ht_item || ((menu->wFlags & MF_POPUP) && ht != ht_nowhere);
 +}
 +
++/* flxp: for wux's way out of a menu loop that has lost its windows (win/window.cpp, rescue_key): -1 while no menu
++ * loop runs, else how many of the tracked menus' windows are up (the popups shown, and a menu bar while its window is
++ * visible). A popup menu tracked with none of its windows up is a loop the user cannot see or end. */
++int MENU_TrackingWindows( void )
++{
++    HMENU hmenu;
++    POPUPMENU *menu;
++    MENUITEM *item;
++    int n = 0, depth;
++
++    if (!tracking_mt) return -1;
++    hmenu = tracking_mt->hTopMenu;
++    for (depth = 0; depth < 32 && (menu = MENU_GetMenu( hmenu )); depth++)
++    {
++        if (menu->hWnd && IsWindowVisible( menu->hWnd )) n++;
++        if (menu->FocusedItem == NO_SELECTED_ITEM) break;
++        item = &menu->items[menu->FocusedItem];
++        if (!(item->fType & MF_POPUP) || !(item->fState & MF_MOUSESELECT)) break;
++        hmenu = item->hSubMenu;
++    }
++    return n;
++}
++
++/* flxp: ends the menu loop running now from outside it (wux's safety net): as EndMenu, also when the window the
++ * WM_CANCELMODE would go to is gone; the loop ends when it next looks at its queue (wake: a window of this thread to
++ * post that WM_CANCELMODE to) */
++void MENU_ForceEnd( HWND wake )
++{
++    if (!tracking_mt) return;
++    fEndMenu = TRUE;
++    if (top_popup && IsWindow( top_popup )) wake = top_popup;
++    if (wake) PostMessageW( wake, WM_CANCELMODE, 0, 0 );
++}
++
  /***********************************************************************
   *           MENU_TrackMenu
   *
-@@ -3047,6 +3388,7 @@
+@@ -3047,6 +3424,7 @@
      MTRACKER mt;
      BOOL enterIdleSent = FALSE;
      HWND capture_win;
@@ -563,16 +606,21 @@
  
      mt.trackFlags = 0;
      mt.hCurrentMenu = hmenu;
-@@ -3081,6 +3423,8 @@
+@@ -3079,8 +3457,13 @@
+     set_capture_window( capture_win, GUI_INMENUMODE, NULL );
+ 
      if ((wFlags & TPM_POPUPMENU) && menu->nItems == 0)
++    {
++        release_capture( TRUE );   /* flxp: an empty popup is not tracked: its capture (and wux's grab) goes */
          return FALSE;
++    }
  
 +    prev_mt = tracking_mt;  /* flxp */
 +    tracking_mt = &mt;
      __TRY while (!fEndMenu)
      {
  	menu = MENU_GetMenu( mt.hCurrentMenu );
-@@ -3110,6 +3454,11 @@
+@@ -3110,6 +3493,11 @@
              }
          }
  
@@ -584,7 +632,7 @@
  	/* check if EndMenu() tried to cancel us, by posting this message */
          if(msg.message == WM_CANCELMODE)
  	{
-@@ -3156,6 +3505,10 @@
+@@ -3156,6 +3544,10 @@
  		    /* Else, end menu tracking */
  		    fRemove = MENU_ButtonDown( &mt, msg.message, hmenu, wFlags );
  		    fEndMenu = !fRemove;
@@ -595,7 +643,7 @@
  		    break;
  
  		case WM_RBUTTONUP:
-@@ -3304,6 +3657,7 @@
+@@ -3304,6 +3696,7 @@
  	else mt.trackFlags &= ~TF_SKIPREMOVE;
      }
      __FINALLY( release_capture )
@@ -603,7 +651,7 @@
  
      /* If dropdown is still painted and the close box is clicked on
         then the menu will be destroyed as part of the DispatchMessage above.
-@@ -3350,6 +3704,7 @@
+@@ -3350,6 +3743,7 @@
      HideCaret(0);
  
      if (!(menu = MENU_GetMenu( hMenu ))) return FALSE;
@@ -611,7 +659,7 @@
  
      /* This makes the menus of applications built with Delphi work.
       * It also enables menus to be displayed in more than one window,
-@@ -3361,6 +3716,7 @@
+@@ -3361,6 +3755,7 @@
          top_popup = menu->hWnd;
          top_popup_hmenu = hMenu;
      }
@@ -619,7 +667,7 @@
  
      fEndMenu = FALSE;
  
-@@ -3392,6 +3748,8 @@
+@@ -3392,6 +3787,8 @@
      ShowCaret(0);
      top_popup = 0;
      top_popup_hmenu = NULL;
@@ -628,7 +676,7 @@
      return TRUE;
  }
  
-@@ -4584,11 +4942,20 @@
+@@ -4584,11 +4981,20 @@
  
      lprect->bottom = lprect->top + lppop->Height;
  
@@ -654,3 +702,23 @@
  
      if (lppop->nItems == 0)
      {
+@@ -4613,7 +5019,7 @@
+ BOOL WINAPI EndMenu(void)
+ {
+     /* if we are in the menu code, and it is active */
+-    if (!fEndMenu && top_popup)
++    if (!fEndMenu && (top_popup || tracking_mt))   /* flxp: also a loop whose popup is gone */
+     {
+ 	/* terminate the menu handling code */
+         fEndMenu = TRUE;
+@@ -4622,7 +5028,9 @@
+ 	/* which will now terminate the menu, in the event that */
+ 	/* the main window was minimized, or lost focus, so we */
+ 	/* don't end up with an orphaned menu */
+-        PostMessageW( top_popup, WM_CANCELMODE, 0, 0);
++        /* flxp: through the owner when the popup is gone (destroyed under the loop, with its owner's child): posted to
++         * a window that is no more, the loop would never wake to end */
++        PostMessageW( IsWindow( top_popup ) || !tracking_mt ? top_popup : tracking_mt->hOwnerWnd, WM_CANCELMODE, 0, 0);
+     }
+     return fEndMenu;
+ }

@@ -5,6 +5,8 @@
 //   open NAME               the menu is up (printed before TrackPopupMenu)
 //   end NAME CMD            TrackPopupMenu returned (0: dismissed)
 //   active NAME 1|0         WM_ACTIVATE
+// With MENUCLICK_LOSE=hide or destroy the menu's window is hidden or destroyed under the menu loop once it is up (its
+// first WM_ENTERIDLE; each menu), as a popup lost with its owner: a loop with no window, which wux's safety net ends on a key.
 // tests/headless/menus.sh drives two of them (two processes) and a second window of one of them (one process) under
 // luxwm with xdotool. Usage: menuclick NAME X Y [NAME2 X2 Y2] (a second top-level of the same process).
 #include <stdio.h>
@@ -23,6 +25,8 @@ static std::string name_of(HWND h)
     return s;
 }
 
+static bool lost;   // MENUCLICK_LOSE: the menu up now has lost its window
+
 static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -37,12 +41,23 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         HMENU m = CreatePopupMenu();
         AppendMenuW(m, MF_STRING, 1, L"&Open");
         AppendMenuW(m, MF_STRING, 2, L"&Properties");
+        lost = false;
         printf("open %s\n", name_of(h).c_str());
         fflush(stdout);
         int cmd = (int)TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, h, nullptr);
         printf("end %s %d\n", name_of(h).c_str(), cmd);
         fflush(stdout);
         DestroyMenu(m);
+        return 0;
+    }
+    case WM_ENTERIDLE: {
+        const char* how = getenv("MENUCLICK_LOSE");
+        if (how && !lost && wp == MSGF_MENU && lp) {
+            lost = true;
+            printf("lose %s %s\n", name_of(h).c_str(), how);
+            fflush(stdout);
+            if (!strcmp(how, "destroy")) DestroyWindow((HWND)lp); else ShowWindow((HWND)lp, SW_HIDE);
+        }
         return 0;
     }
     case WM_ACTIVATE:

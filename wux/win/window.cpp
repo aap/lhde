@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <pthread.h>
 #include <deque>
@@ -328,9 +329,11 @@ Window* create(const char* clsname, const char* text, uint32_t style, uint32_t e
     return is_window(w) ? w : nullptr;
 }
 
+static void forget_capture(Window* w);
+
 static void forget(Window* w)
 {
-    if (g_capture == w) g_capture = nullptr;
+    forget_capture(w);
     if (g_focus == w) g_focus = nullptr;
     if (g_active == w) g_active = nullptr;
     if (g_hover == w) g_hover = nullptr;
@@ -1142,6 +1145,22 @@ void release_capture()
 
 Window* capture() { return g_capture; }
 
+// A window that goes while it holds the capture (a menu's popup destroyed with its owner, an edit box closed while a
+// menu it opened is up) gives it up as release_capture would, its menu-mode pointer grab included: forgetting only the
+// pointer left the X grab on the root, and every click outside this program's windows came to it and went nowhere.
+static void forget_capture(Window* w)
+{
+    if (g_capture == w) {
+        g_capture = nullptr;
+        g_capture_screen = false;
+        menu_grab(nullptr);
+    }
+    if (g_menu_grab == w) {   // the grab's toplevel goes (the X server ends a grab whose window goes; ours is the root's)
+        if (w->top) sys::grab_pointer(w->top->native, false);
+        g_menu_grab = nullptr;
+    }
+}
+
 void set_focus(Window* w)
 {
     Window* old = g_focus;
@@ -1479,6 +1498,50 @@ static Window* enabled_owned_popup(Window* t)
     return nullptr;
 }
 
+// The safety net: a mode nobody can see must not keep the keyboard and the pointer from the user. A menu loop whose
+// windows are all gone (none of its popups up, nor the menu bar it tracks) ends on any key; and Escape pressed twice
+// with nothing changed in between (the same capture, as many menu windows up: the first Escape reached no mode that
+// listens) ends the menu loop and releases the capture. Each says so on stderr. A menu that is up is not touched: its
+// own Escape closes one level, and with that the count changes.
+static int (*g_menu_windows)();
+static void (*g_menu_end)(Window* wake);
+void set_menu_watch(int (*windows)(), void (*end)(Window* wake)) { g_menu_windows = windows; g_menu_end = end; }
+static struct { bool armed; uint32_t time; Window* capture; int menus; } g_escape;
+
+static bool is_modifier_vk(uint32_t vk)
+{
+    return vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL ||
+           vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN || vk == VK_CAPITAL || vk == 0;
+}
+
+static bool buttons_down() { return g_keys[VK_LBUTTON] || g_keys[VK_MBUTTON] || g_keys[VK_RBUTTON]; }
+
+// true: the key was used to end a mode and goes no further
+static bool rescue_key(uint32_t vk, uint32_t time, Window* f)
+{
+    int menus = g_menu_windows ? g_menu_windows() : -1;
+    if (menus == 0 && g_menu_end) {
+        fprintf(stderr, "wux: a key with no menu window up ended a menu loop%s\n", is_window(g_capture) ? " and released its capture" : "");
+        g_escape.armed = false;
+        g_menu_end(f);
+        if (is_window(g_capture)) release_capture(); else menu_grab(nullptr);
+        return true;
+    }
+    if (vk != VK_ESCAPE) { g_escape.armed = false; return false; }
+    bool stuck = menus >= 0 || (is_window(g_capture) && !buttons_down());
+    if (!stuck) { g_escape.armed = false; return false; }
+    if (g_escape.armed && time - g_escape.time < 3000 && g_escape.capture == g_capture && g_escape.menus == menus) {
+        fprintf(stderr, "wux: Escape twice with nothing changed: %s%s\n", menus >= 0 ? "ended the menu loop" : "",
+                is_window(g_capture) ? (menus >= 0 ? " and released the capture" : "released the capture") : "");
+        g_escape.armed = false;
+        if (menus >= 0 && g_menu_end) g_menu_end(f);
+        if (is_window(g_capture)) release_capture(); else menu_grab(nullptr);
+        return true;
+    }
+    g_escape.armed = true; g_escape.time = time; g_escape.capture = g_capture; g_escape.menus = menus;
+    return false;
+}
+
 // win32 ends modes (menu tracking, captures, drags) with WM_CANCELMODE, which
 // the system sends when a window is deactivated, moved or sized from outside,
 // or the input is taken away. Here: to the capture window (a context menu's
@@ -1643,6 +1706,7 @@ static void handle_event(const sys::Event& ev)
         if (vk == VK_CONTROL) g_keys[VK_LCONTROL] = down;
         if (vk == VK_MENU) g_keys[VK_LMENU] = down;
         Window* f = is_window(g_focus) ? g_focus : (is_window(g_active) ? g_active : t);
+        if (down && !is_modifier_vk(vk) && rescue_key(vk, ev.time, f)) break;
         bool alt = (ev.mods & sys::ModAlt) != 0 || (down && vk == VK_MENU);
         // F10 is a system key as Alt+key is (WM_SYSKEYDOWN without the context bit): DefWindowProc enters the menu bar with
         // it, whatever control has the focus

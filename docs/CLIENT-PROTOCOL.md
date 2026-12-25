@@ -482,10 +482,21 @@ every luxshell surface after calling `on_outside`; a press on another luxshell s
 Keys go to the menu: wux's menus get them through the focus (the program is active), luxwm's and luxshell's menus grab the
 keyboard. A combo box's drop-down list uses a plain capture (no menu mode) and no X grab; a drag holds its own asynchronous grab.
 
+**The way out (wux).** A mode must not outlive what shows it. A window that goes while it holds the capture gives it up with its
+pointer grab, as `ReleaseCapture` does; a menu loop whose popup was destroyed under it ends through its owner on `WM_CANCELMODE`
+(the deactivation's). And whatever is left: a key pressed while a menu loop runs with none of its windows up (no popup shown, no
+menu bar tracked) ends that loop and releases its capture and grab, and Escape pressed twice with nothing changed in between (the
+same capture, as many menu windows up) ends a menu loop and releases the capture; the key goes no further and wux says so on
+stderr (`wux: a key with no menu window up ended a menu loop`, `wux: Escape twice with nothing changed: ...`). A menu that is up
+is not touched: its own Escape closes a level, and the count changes. A program's work that may open a box (a save's error)
+does not run inside another mode's loop: the 4051 task band's editor, closed by the click that opens a context menu, saves
+after the menu is over.
+
 `tests/headless/menus.sh` checks the rule under luxwm with two `tests/w32/menuclick` programs: a right click into the other
 program's window with a menu up ends it, activates that window and opens its menu, both ways; a click on the same window outside
 its menu ends it and reaches the window; a right click into another window of the same program; Escape; an item chosen; luxwm's
-window menu and a click into a window. xdotool's `click` sends press and release in one burst, which Xorg delivers past the
+window menu and a click into a window; a menu whose window is destroyed or hidden under its loop (no grab left, a key ends it).
+`tests/headless/editmenu.sh` closes the task band's editor with a right click on a read-only file's neighbour. xdotool's `click` sends press and release in one burst, which Xorg delivers past the
 freeze before the replay; the test holds each button 0.1 s, as a hand does.
 
 ## Not implemented

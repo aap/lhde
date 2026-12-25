@@ -205,7 +205,9 @@ toward the pointer until it is let go; clicked, until the next click or key (Shi
 | Ctrl+V, Shift+Insert | paste |
 
 **Menus** (a menu bar, a context menu): Alt alone or F10 the menu bar, Alt+letter a menu, the arrows move, Enter chooses, Esc
-closes, a mnemonic chooses; Shift+F10 or the Menu key a context menu; Alt+Space the window menu (luxwm's).
+closes, a mnemonic chooses; Shift+F10 or the Menu key a context menu; Alt+Space the window menu (luxwm's). In the wux programs
+a key with no menu window up ends a menu loop left without its window, and Esc twice with nothing changed ends a menu loop and
+releases a mouse capture (docs/CLIENT-PROTOCOL.md "Menus and clicks").
 
 **Dialogs and property sheets**: Tab / Shift+Tab the next / previous control, the arrows within a group of radio buttons, Space
 presses the focused button or toggles a check box, Enter the default button, Esc cancels, Alt+letter the control with that

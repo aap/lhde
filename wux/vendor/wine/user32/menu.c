@@ -172,6 +172,7 @@ static UINT     ODitemheight; /* default owner drawn item height */
  * be tracked at the same time.  */
 static HWND top_popup;
 static HMENU top_popup_hmenu;
+static MTRACKER *tracking_mt;   /* flxp: the menu loop running now (below) */
 /* flxp: the mnemonics of the menus being tracked are underlined, as XP's are: a menu opened from the keyboard
  * (the last input was a key press), and every submenu of it; SPI_GETKEYBOARDCUES underlines them always */
 static BOOL menu_cues;
@@ -2789,6 +2790,8 @@ void MENU_EndMenu( HWND hwnd )
     POPUPMENU *menu;
     menu = top_popup_hmenu ? MENU_GetMenu( top_popup_hmenu ) : NULL;
     if (menu && (hwnd == menu->hWnd || hwnd == menu->hwndOwner)) EndMenu();
+    /* flxp: a loop whose popup was destroyed under it (the popup's WM_DESTROY cleared top_popup) ends through its owner */
+    else if (!menu && tracking_mt && hwnd == tracking_mt->hOwnerWnd) EndMenu();
 }
 
 /***********************************************************************
@@ -3349,8 +3352,7 @@ static void CALLBACK release_capture( BOOL __normal )
     set_capture_window( 0, GUI_INMENUMODE, NULL );
 }
 
-/* flxp: the tracker of the menu loop running now, for MENU_HitsTracking */
-static MTRACKER *tracking_mt;
+/* flxp: tracking_mt (declared above): the tracker of the menu loop running now, for MENU_HitsTracking */
 
 /* flxp: whether a press at this screen point belongs to the menus being tracked, as MENU_ButtonDown decides it (an
  * item, anywhere on a popup, the system menu's button): wux's capture asks before the press is queued, while the pointer
@@ -3371,6 +3373,40 @@ int MENU_HitsTracking( int x, int y )
     if (IS_SYSTEM_MENU(menu)) return 1;
     ht = MENU_FindItemByCoords( menu, pt, &pos );
     return ht == ht_item || ((menu->wFlags & MF_POPUP) && ht != ht_nowhere);
+}
+
+/* flxp: for wux's way out of a menu loop that has lost its windows (win/window.cpp, rescue_key): -1 while no menu
+ * loop runs, else how many of the tracked menus' windows are up (the popups shown, and a menu bar while its window is
+ * visible). A popup menu tracked with none of its windows up is a loop the user cannot see or end. */
+int MENU_TrackingWindows( void )
+{
+    HMENU hmenu;
+    POPUPMENU *menu;
+    MENUITEM *item;
+    int n = 0, depth;
+
+    if (!tracking_mt) return -1;
+    hmenu = tracking_mt->hTopMenu;
+    for (depth = 0; depth < 32 && (menu = MENU_GetMenu( hmenu )); depth++)
+    {
+        if (menu->hWnd && IsWindowVisible( menu->hWnd )) n++;
+        if (menu->FocusedItem == NO_SELECTED_ITEM) break;
+        item = &menu->items[menu->FocusedItem];
+        if (!(item->fType & MF_POPUP) || !(item->fState & MF_MOUSESELECT)) break;
+        hmenu = item->hSubMenu;
+    }
+    return n;
+}
+
+/* flxp: ends the menu loop running now from outside it (wux's safety net): as EndMenu, also when the window the
+ * WM_CANCELMODE would go to is gone; the loop ends when it next looks at its queue (wake: a window of this thread to
+ * post that WM_CANCELMODE to) */
+void MENU_ForceEnd( HWND wake )
+{
+    if (!tracking_mt) return;
+    fEndMenu = TRUE;
+    if (top_popup && IsWindow( top_popup )) wake = top_popup;
+    if (wake) PostMessageW( wake, WM_CANCELMODE, 0, 0 );
 }
 
 /***********************************************************************
@@ -3421,7 +3457,10 @@ static BOOL MENU_TrackMenu( HMENU hmenu, UINT wFlags, INT x, INT y,
     set_capture_window( capture_win, GUI_INMENUMODE, NULL );
 
     if ((wFlags & TPM_POPUPMENU) && menu->nItems == 0)
+    {
+        release_capture( TRUE );   /* flxp: an empty popup is not tracked: its capture (and wux's grab) goes */
         return FALSE;
+    }
 
     prev_mt = tracking_mt;  /* flxp */
     tracking_mt = &mt;
@@ -4980,7 +5019,7 @@ END:
 BOOL WINAPI EndMenu(void)
 {
     /* if we are in the menu code, and it is active */
-    if (!fEndMenu && top_popup)
+    if (!fEndMenu && (top_popup || tracking_mt))   /* flxp: also a loop whose popup is gone */
     {
 	/* terminate the menu handling code */
         fEndMenu = TRUE;
@@ -4989,7 +5028,9 @@ BOOL WINAPI EndMenu(void)
 	/* which will now terminate the menu, in the event that */
 	/* the main window was minimized, or lost focus, so we */
 	/* don't end up with an orphaned menu */
-        PostMessageW( top_popup, WM_CANCELMODE, 0, 0);
+        /* flxp: through the owner when the popup is gone (destroyed under the loop, with its owner's child): posted to
+         * a window that is no more, the loop would never wake to end */
+        PostMessageW( IsWindow( top_popup ) || !tracking_mt ? top_popup : tracking_mt->hOwnerWnd, WM_CANCELMODE, 0, 0);
     }
     return fEndMenu;
 }

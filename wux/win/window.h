@@ -156,6 +156,9 @@ void release_capture();
 // Menu mode's test for a press (user32's MENU_HitsTracking: on the menus being tracked); while a menu-mode capture
 // holds the pointer grab, a press elsewhere ends the menu and is replayed (docs/CLIENT-PROTOCOL.md "Menus and clicks")
 void set_menu_hit_test(int (*hits)(int x, int y));
+// The safety net's view of the menu loop (user32's MENU_TrackingWindows: -1 none runs, else how many of its windows are
+// up) and its way to end one (MENU_ForceEnd); see rescue_key in window.cpp
+void set_menu_watch(int (*windows)(), void (*end)(Window* wake));
 Window* capture();
 void set_focus(Window* w);
 Window* focus();

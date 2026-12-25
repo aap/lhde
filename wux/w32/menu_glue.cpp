@@ -34,11 +34,15 @@ void* free_user_handle(HANDLE handle, enum user_obj_type type)
 }
 
 int MENU_HitsTracking(int x, int y);
+int MENU_TrackingWindows(void);
+void MENU_ForceEnd(HWND wake);
+static void force_end(win::Window* wake) { MENU_ForceEnd(w32::hwnd_of(wake)); }
 
 BOOL set_capture_window(HWND hwnd, UINT flags, HWND* prev)
 {
     HWND old = GetCapture();
     win::set_menu_hit_test(MENU_HitsTracking);
+    win::set_menu_watch(MENU_TrackingWindows, force_end);
     if (hwnd) win::set_capture(w32::window_of(hwnd), (flags & GUI_INMENUMODE) != 0); else ReleaseCapture();
     if (prev) *prev = old;
     return TRUE;
