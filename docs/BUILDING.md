@@ -514,24 +514,56 @@ console only: `service lightdm stop` (from a text console or ssh; it ends the gr
 
 GhostBSD is FreeBSD with a MATE desktop, its own installer and its own package repository (`pkg.ghostbsd.org`, in
 `/usr/local/etc/pkg/repos/GhostBSD.conf`), built from the same ports, so the packages have FreeBSD's names and the FreeBSD
-section above applies as it is: `freebsd-version` first, since lhde needs FreeBSD 15's inotify(2) and renameat2. GhostBSD 26.1
-is FreeBSD 15.0 and 26.2 is 15.1; the 25.x releases are 14-STABLE, where lhde does not build. A MATE install has Xorg's
-libraries, dbus, cairo, pango, LightDM with slick-greeter and the services enabled already, so the same `pkg install` line only
-adds what is missing (the build tools, mupdf, picom, the X test tools). Since 26.1 the X server is XLibre rather than X.Org;
-`xorg-vfbserver` and `xephyr`, the test servers, are X.Org's packages, and whether GhostBSD's repository carries them or
-XLibre counterparts is not verified. The user's login shell is fish by default; the commands here are written for sh, and fish
-(3.1 and later) takes the `VAR=value command` form as well.
+section above applies as it is: `freebsd-version` first, since lhde needs FreeBSD 15's inotify(2) and renameat2
+(`/etc/version` gives GhostBSD's own: 26.3 is `26.3.R15.1p7`, FreeBSD 15.1-RELEASE-p7). GhostBSD 26.1 is FreeBSD 15.0 and
+26.2 and 26.3 are 15.1; the 25.x releases are 14-STABLE, where lhde does not build. A MATE install has Xorg's libraries,
+dbus, cairo, pango, LightDM with slick-greeter and the services enabled already, so the same `pkg install` line only adds
+what is missing. The X server is XLibre (`xlibre-server`, run as `/usr/local/libexec/Xorg`); the repository has both test
+servers' packages, XLibre's `xlibre-vfb` and X.Org's `xorg-vfbserver` (either installs `Xvfb`), and Xephyr only as X.Org's
+`xephyr`; `xdotool`, `picom`, `ImageMagick7`, `xclip`, `xwininfo` and `xwd` have FreeBSD's names. The user's login shell is
+fish by default (zsh on the T14 below); the commands here are written for sh, and fish and zsh take the `VAR=value command`
+form as well.
+
+On a ThinkPad T14 gen 1 (i7-10610U, GhostBSD 26.3) `gmake -j4` builds the tree with no change from FreeBSD's in under two
+minutes, and the part of `gmake check` that needs no X server passes with the imported Windows tree (the headless scripts
+skip without Xvfb and xdotool). luxwm's frame regression writes a baseline of its own on each machine: against a Linux
+machine's, the five classic frame sets (aero5048, aero5112, jade4074, slate4051 and slate4074 drawn from their styles)
+differ in the caption text's antialiasing alone, FreeType 2.14 against 2.15; every other render is byte-identical.
 
 The session needs the system install (`PREFIX=/usr/local gmake install` as root, as in soma's recipe above): it puts
-`/usr/local/share/xsessions/lhde.desktop` (`Exec=/usr/local/bin/lhde-session xsession`) where GhostBSD's LightDM already
-looks, and slick-greeter lists "lhde" in its session menu beside MATE and remembers each user's choice; nothing in
-`lightdm.conf` changes (its `user-session` stays MATE for users who never choose). A `PREFIX=~/.local` install is not seen by
-the display manager. The Windows files come from the user's `lhde-import` or root's system tree, as on FreeBSD.
+`/usr/local/share/xsessions/lhde.desktop` (`Exec=/usr/local/bin/lhde-session xsession`), and LightDM's built-in
+`sessions-directory` is `/usr/local/share/lightdm/sessions:/usr/local/share/xsessions:/usr/local/share/wayland-sessions`
+(GhostBSD's `lightdm.conf` does not set it; it sets `greeter-session=slick-greeter`, `user-session=mate` and
+`session-wrapper=/usr/local/etc/lightdm/Xsession`). Nothing in `lightdm.conf` changes: slick-greeter lists every entry
+there, and the user's choice is kept in `~/.dmrc` (`Session=`). The wrapper sources `~/.profile`, `~/.xprofile`, the
+Xresources and `/usr/local/etc/X11/xinit/xinitrc.d` and starts no session bus, so `lhde-session xsession` starts its own
+(as on every system without one). A `PREFIX=~/.local` install is not seen by the display manager. The Windows files come
+from the user's `lhde-import` or root's system tree, as on FreeBSD.
 
-Not verified, since no GhostBSD machine was at hand when this was written: the package names on GhostBSD's repository (Xvfb,
-Xephyr and xdotool in particular), that slick-greeter shows the entry with no further configuration, that MATE's own daemons
-(mate-settings-daemon, the polkit agent) staying out of an lhde session leaves nothing missing, and the hardware items on a
-ThinkPad T14 gen 1 (its backlight needs drm-kmod's `i915kms` or `amdgpu` loaded and the user in `video`, as above).
+What a MATE session starts that an lhde session does not: gnome-keyring-daemon comes from LightDM's PAM stack
+(`/usr/local/etc/pam.d/lightdm`) and runs in either session, unlocked at login; everything else is MATE's (mate-session's
+own bus, and the XDG autostart entries in `/usr/local/etc/xdg/autostart`, which lhde-session does not run):
+polkit-mate-authentication-agent-1 (without an agent, a program asking polkit for a password is refused), mate-power-manager
+(the critical-battery action, display sleep, the brightness keys), mate-screensaver (the lock), mate-settings-daemon
+(XSETTINGS, media keys), mate-notification-daemon, `pulseaudio --start` (lhde's volume uses the OSS mixer directly),
+gnome-keyring's ssh and secrets components, and GhostBSD's networkmgr and update-station tray programs (started through
+sudo). Wi-Fi itself is wpa_supplicant from `rc.conf` and stays up in any session.
+
+The T14 gen 1's hardware under lhde-hw: the battery from `hw.acpi.battery` (one unit); the backlight is i915's
+`/dev/backlight/backlight0` (GhostBSD loads `/boot/modules/i915kms.ko` from `kld_list`), root:video 0660, and the installer's
+user is in `wheel` and `operator` but not `video`, so `pw groupmod video -m USER` is needed to set it; the volume is OSS's
+`/dev/mixer0`. The touchpad is psm's Synaptics device (`hw.psm.synaptics_support=1`, `kern.evdev.rcpt_mask=12` already set),
+added by XLibre as "SynPS/2 Synaptics TouchPad" with the `synaptics` driver (not libinput), whose "Device Enabled" property
+the touchpad item sets; the TrackPoint is "TPPS/2 IBM TrackPoint" and the screen an "ELAN Touchscreen" (hmt). The Wi-Fi is
+Intel's AX201 on `iwlwifi`, which on FreeBSD 15.1 associates in 802.11n (`11ng`, 20 MHz, 130 Mbit/s on a 2.4 GHz network).
+Power: the kernel does nothing on the lid (`hw.acpi.lid_switch_state` NONE; the sleep button is S3, the power button S5);
+in a MATE session mate-power-manager decides, through upower: `button-lid-ac` / `-battery` for the lid and
+`sleep-computer-ac` / `-battery` for suspend on idle, in seconds, 0 for never (`gsettings list-recursively
+org.mate.power-manager`; MATE's Power Management preferences), and `action-critical-battery` at the critical level. An lhde
+session runs no power manager, so nothing there suspends the machine on idle or on the lid, nor at a critical battery.
+
+Not verified: that slick-greeter shows the entry (an installed entry is there, but the greeter was not looked at), the
+lhde session itself on the machine's display, and the touchpad item under XLibre's synaptics driver.
 
 ### NixOS
 
