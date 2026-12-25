@@ -213,10 +213,8 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   no `lhheader crumb` lines are traced, so its drop-down, Back and first-segment checks fail (3 FAILs); slate4051, the default, passes.
 
 ## Repository
-- 2026-11-14 Publish the free pack: a GitHub release tagged `resources` with lhde-resources-free-3.zip (FREE_PACK_URL's default,
+- 2026-11-14 Publish the free pack: a GitHub release tagged `resources` with lhde-resources-free-4.zip (built 2026-12-25, ~/.cache/lhde-packs, sha256 in share/sources/free-pack.conf) (FREE_PACK_URL's default,
   FREE_PACK_SHA256 its hash).
-- 2026-12-25 The free pack drifted from FREE_PACK_SHA256: reactos.ini took system32/shimgvw.dll (luxview) after v3 was hashed, so
-  lhde-pack --free (make free-pack) now gives 98 files, sha256 d7713d35..., not 7d63a891... (97): publish that as version 4, or v3 as hashed.
 - 2026-12-25 session/lab.sh stop kills Xvfb with -9, leaving /tmp/.X<n>-lock and the socket behind: the next Xvfb on that display
   refuses it ("in use by another X server") and make check's tests on it fail (clipboard, modkeys, fullscreen on :97); its list lacks luximport.
 - 2026-11-16 tests: headless/menus.sh failed once in a full make check while two other builds ran on the machine (which check: not in the kept tail of the log; passed four times alone afterwards): likely a timing window in the desktop-submenu case (hover delays under load).
