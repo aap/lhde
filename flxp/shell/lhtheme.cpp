@@ -283,6 +283,23 @@ std::string theme_chrome()
 
 std::string theme_taskbar() { return g_theme.value("Shell.taskbar"); }
 
+std::string explorer_look(std::string* why)
+{
+    std::string v = lower(trim(setting("look")));
+    if (v == "xp" || v == "xpx" || v == "longhorn") {
+        if (why) *why = "flxp.ini look=" + v;
+        return v;
+    }
+    std::string t = g_theme.name.empty() ? "" : lower(trim(g_theme.value("Explorer.look")));
+    if (t == "xp" || t == "xpx") {
+        if (why) *why = "theme " + g_theme.name + ": Explorer.look=" + t;
+        return t;
+    }
+    std::string c = theme_chrome();
+    if (why) *why = g_theme.name.empty() ? "no session theme" : "theme " + g_theme.name + ": Explorer.chrome=" + c;
+    return c;
+}
+
 std::string font_smoothing()
 {
     std::string v = store::get("fonts", "smoothing");   // the user's (Display Properties > Appearance > Effects)

@@ -4,7 +4,8 @@
 # starts where the Small header ends), and the same in the window's pixels: the dark band starts higher than under luxwm; when
 # luxwm starts the full header comes back (the band lower, by the title row), when luxwm is killed (a stale
 # _NET_SUPPORTING_WM_CHECK) it goes again, under fvwm2 (when installed) it stays Small; under aerovision (the vision header,
-# which lives in luxwm's frame) with no window manager the XP chrome. FLXP_WM_LOG=1's lines give what flxp decided; the pixels
+# whose deco rows are luxwm's frame) with no window manager the vision header without them; flxp.ini's look (FLXP_LOOK) xp and
+# xpx override the theme. FLXP_WM_LOG=1's lines give what flxp decided; the pixels
 # are read with import. Needs Xvfb, xdotool, xprop, xwininfo and ImageMagick. Usage: tests/headless/nowm.sh [:DISPLAY]
 D=${1:-:78}
 R=$(cd "$(dirname "$0")/../.." && pwd)
@@ -83,17 +84,29 @@ else
     echo "skip fvwm2: not installed"
 fi
 kill $P 2>/dev/null; wait $P 2>/dev/null
-# the vision header needs luxwm's frame: the XP chrome without it
+# the vision header without luxwm's frame: inside the window, without its deco rows (the title and the caption buttons)
 xprop -root -remove _NET_SUPPORTING_WM_CHECK 2>/dev/null   # (fvwm2 leaves it behind)
 xprop -root -f _LH_THEME 8u -set _LH_THEME aerovision
 : > $T/flxp.log
 "$R/build/bin/flxp" $T/home/docs > $T/flxp.log 2>&1 & P=$!
 if wait_for 30 logged 'no window manager'; then
-    case "$(last)" in *"chrome xp, header 0 rows") ok "aerovision, no window manager: the XP chrome" ;; *) bad "aerovision, no window manager: $(last)" ;; esac
+    case "$(last)" in *"chrome longhorn, header "*" rows (small)") ok "aerovision, no window manager: the vision header, Small ($(last))" ;;
+                      *) bad "aerovision, no window manager: $(last)" ;; esac
 else
     bad "aerovision: no log line ($(tail -n 2 $T/flxp.log))"
 fi
 kill $P 2>/dev/null; wait $P 2>/dev/null
+# flxp.ini's look overrides the theme: xp the XP chrome, xpx the XP-extended look
+for l in xp xpx; do
+    : > $T/flxp.log
+    FLXP_LOOK=$l "$R/build/bin/flxp" $T/home/docs > $T/flxp.log 2>&1 & P=$!
+    if wait_for 30 logged 'no window manager'; then
+        case "$(last)" in *"chrome $l, header 0 rows") ok "aerovision, look=$l: the $l chrome" ;; *) bad "aerovision, look=$l: $(last)" ;; esac
+    else
+        bad "look=$l: no log line ($(tail -n 2 $T/flxp.log))"
+    fi
+    kill $P 2>/dev/null; wait $P 2>/dev/null
+done
 stop_xvfb
 echo "$fails failed"
 exit $fails

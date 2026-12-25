@@ -17,6 +17,9 @@
 // entry in bold, the 4074 Filter box at the top; Common Places, Computer,
 // Bookmarks (standard_spec) unless the host gives its own (Options::spec).
 //
+// The XP-extended look (Options::xp_colours, the explorer's look = xpx) is the groups look in the colours of
+// the XP task pane it replaces (a vision look; places.cpp load_look).
+//
 // The groups: Places (Desktop, Home, Documents and Pictures - XDG user dirs,
 // when they exist - My Computer, Trash), Bookmarks (shell/bookmarks, re-read
 // when the file changes (polled); folders dropped on the group become
@@ -66,6 +69,9 @@ struct Options {
     std::vector<GroupSpec> spec;                // the groups look's groups; empty: standard_spec()
     std::string remember;                       // a setting keeping the folded groups' titles ("" = none)
     bool details = false;                       // the XP look's Details section (the explorer)
+    // the groups look in the colours of the XP task pane it stands for (the explorer's XP-extended look): the pane in
+    // the shellstyle's section colour, bold titles in its title colour, the names in its link colours
+    bool xp_colours = false;
 };
 
 HWND create(HWND parent, int id, const Callbacks& cb, const Options& o);
@@ -79,6 +85,16 @@ void folder_changed();                  // the host shows another folder (the bo
 // else ~/<fallback>) when it exists and is not $HOME, else ""
 std::string user_dir(const char* key, const char* fallback);
 void set_longhorn(bool longhorn);       // a frame switch between the XP and the groups look
+void set_look(bool groups, bool xp_colours);   // the same, the groups look perhaps in the shellstyle's colours
+// The colours of XP's task pane under the current visual style (the shellstyle variant's, an ExplorerBar style's, or
+// classic's system colours), for the XP-extended look's other panes; h: a window of the program (for OpenThemeData)
+struct XpColors {
+    COLORREF pane1 = 0, pane2 = 0;      // the pane's vertical gradient
+    COLORREF body = 0;                  // a section's box
+    COLORREF title = 0, link = 0, link_hot = 0;
+    bool classic = false;
+};
+XpColors xp_colors(HWND h);
 HWND window();
 void bookmarks_changed();      // re-read now (the pane also notices on its own)
 void clear_filter();           // the folder changed: empty the Filter box

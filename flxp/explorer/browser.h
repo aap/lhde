@@ -95,6 +95,10 @@ struct Browser {
     // LVS_REPORT), Tiles (LVS_ICON in LV_VIEW_TILE) and Icons (LVS_ICON), each
     // at an image size, zoom; Hide File Names in Icons. Remembered per folder.
     bool zoomable = false;
+    // The XP-extended look (the explorer's look = xpx): the Longhorn views (zoomable) and XP's List and Thumbnails
+    // besides; set_view sets zoomable for the view it shows (false in List and Thumbnails), and a folder never shown
+    // gets the Longhorn hosts' default
+    bool xp_views = false;
     int zoom = 0;
     bool tiles = false;                              // Tiles: the Longhorn hosts' or XP's (LV_VIEW_TILE at 48 px)
     bool hide_names = false;

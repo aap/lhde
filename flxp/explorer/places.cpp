@@ -51,6 +51,7 @@ struct Group {
 static HWND g_wnd, g_filter, g_rename;
 static Callbacks g_cb;
 static bool g_grp;                      // the groups look (the Longhorn hosts)
+static bool g_xpcol;                    // the groups look in the shellstyle's colours (the XP-extended look)
 static bool g_icons = true;             // the groups look's 16 px icons (places_icons)
 static Options g_opts;
 static std::vector<Group> g_groups;     // the explorer: 0 Places, 1 Bookmarks; Options::spec otherwise
@@ -188,6 +189,9 @@ struct Look {
     int head_from = 46;                     // where it starts, % of the width (IDB_HEADERSECTION: blue 86 of 186 px white)
     Bmp head, up, up_hot, down, down_hot;   // shellstyle bitmaps
     HTHEME theme = nullptr;                 // ExplorerBar parts
+    // the groups look's expander box (frame, fill, glyph) and the line at the pane's right edge
+    COLORREF box_frame = RGB(192, 195, 200), box_fill = RGB(246, 249, 253), glyph = RGB(140, 155, 184), edge = RGB(205, 212, 224);
+    bool bold_titles = false;               // the group titles in bold (the XP-extended look, as XP's task pane sections)
 };
 static Look g_look;
 
@@ -364,12 +368,35 @@ static bool placeholder_part(HTHEME th, int part, int state, int w, int h, size_
 
 using shell::lower;
 
-// the look of XP's shellstyle variants (blue, homestead, metallic, classic)
+static void load_xp_look(HWND h);
+
+// the look of the pane: the groups look (4051's white, or the shellstyle's colours), else XP's shellstyle variants
 static void load_look(HWND h)
 {
     for (Bmp* b : { &g_look.head, &g_look.up, &g_look.up_hot, &g_look.down, &g_look.down_hot }) free_bmp(*b);
     if (g_look.theme) CloseThemeData(g_look.theme);
     g_look = Look();
+    if (g_grp && g_xpcol) {
+        // the XP-extended look (a vision look: XP never had this pane, the mix is taste): the groups look's layout in
+        // the colours of the task pane it replaces - the pane in the sections' box colour (Luna's 214,223,247; classic:
+        // the window colour), the group titles bold in the section titles' colour, the names in the link colours, the
+        // expander box and the edge line mixed from them
+        load_xp_look(h);
+        Look x = g_look;
+        if (g_look.theme) { CloseThemeData(g_look.theme); g_look.theme = nullptr; }
+        g_look.kind = Groups;
+        g_look.pane1 = g_look.pane2 = x.body;
+        g_look.body = x.body;
+        g_look.title = x.title; g_look.title_hot = x.title_hot;
+        g_look.link = x.link; g_look.link_hot = x.link_hot;
+        g_look.bold_titles = true;
+        bool classic = x.kind == Classic;
+        g_look.box_frame = classic ? GetSysColor(COLOR_BTNSHADOW) : mix(x.title, x.body, 3, 5);
+        g_look.box_fill = classic ? GetSysColor(COLOR_WINDOW) : mix(x.body, RGB(255, 255, 255), 2, 3);
+        g_look.glyph = classic ? GetSysColor(COLOR_WINDOWTEXT) : x.title;
+        g_look.edge = classic ? GetSysColor(COLOR_BTNSHADOW) : mix(x.pane2, x.body, 1, 2);
+        return;
+    }
     if (g_grp) {
         // the groups look: 4051's white pane with
         // the pre-reset concepts' groups - link-blue names, the +/- expanders
@@ -384,6 +411,12 @@ static void load_look(HWND h)
         g_look.link_hot = RGB(0, 102, 204);
         return;
     }
+    load_xp_look(h);
+}
+
+// the look of XP's shellstyle variants (blue, homestead, metallic, classic)
+static void load_xp_look(HWND h)
+{
     std::string variant, style_file, style_color;
     HTHEME th = OpenThemeData(h, L"ExplorerBar");
     if (th) {
@@ -755,16 +788,17 @@ static void draw_group_header(HDC dc, const Group& g, int gi, int dy)
     bool hot = g_hot_group == gi && g_hot_item == -1;
     int bx = GR_X - 2, by = r.top + (r.bottom - r.top - 9) / 2;
     RECT box = { bx, by, bx + 9, by + 9 };
-    HBRUSH frame = CreateSolidBrush(RGB(192, 195, 200));
+    HBRUSH frame = CreateSolidBrush(g_look.box_frame);
     FrameRect(dc, &box, frame);
     DeleteObject(frame);
     RECT in = { bx + 1, by + 1, bx + 8, by + 8 };
-    fill(dc, in, RGB(246, 249, 253));
-    COLORREF glyph = RGB(140, 155, 184);
+    fill(dc, in, g_look.box_fill);
+    COLORREF glyph = g_look.glyph;
     RECT hl = { bx + 2, by + 4, bx + 7, by + 5 };
     fill(dc, hl, glyph);
     if (g.collapsed) { RECT vl = { bx + 4, by + 2, bx + 5, by + 7 }; fill(dc, vl, glyph); }
-    HGDIOBJ of = SelectObject(dc, g_font);   // regular, as Media Player's "Music Links" and the concept's "Common Places"
+    // regular, as Media Player's "Music Links" and the concept's "Common Places"; bold in the XP-extended look
+    HGDIOBJ of = SelectObject(dc, g_look.bold_titles ? g_bold : g_font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, hot ? g_look.title_hot : g_look.title);
     std::u16string t = W(g.title);
@@ -802,7 +836,7 @@ static void paint(HDC dc)
         RECT all = { 0, 0, rc.right - 1, rc.bottom };
         fill(dc, all, g_look.pane1);
         RECT line = { rc.right - 1, 0, rc.right, rc.bottom };
-        fill(dc, line, RGB(205, 212, 224));
+        fill(dc, line, g_look.edge);
         int dy = g_scroll;
         for (size_t gi = 0; gi < g_groups.size(); gi++) {
             const Group& g = g_groups[gi];
@@ -1486,6 +1520,7 @@ HWND create(HWND parent, int id, const Callbacks& cb, const Options& o)
     g_cb = cb;
     g_opts = o;
     g_grp = o.groups;
+    g_xpcol = o.groups && o.xp_colours;
     g_icons = shell::setting_flag("places_icons", true);
     WNDCLASSW wc = {};
     wc.lpfnWndProc = proc;
@@ -1554,11 +1589,30 @@ void destroy()
     g_tracking = false;
 }
 
-void set_longhorn(bool longhorn)
+XpColors xp_colors(HWND h)
 {
-    if (!g_wnd || longhorn == g_grp) return;
+    Look saved = g_look;
+    g_look = Look();
+    load_xp_look(h);
+    XpColors c;
+    c.pane1 = g_look.pane1; c.pane2 = g_look.pane2; c.body = g_look.body;
+    c.title = g_look.title; c.link = g_look.link; c.link_hot = g_look.link_hot;
+    c.classic = g_look.kind == Classic;
+    for (Bmp* b : { &g_look.head, &g_look.up, &g_look.up_hot, &g_look.down, &g_look.down_hot }) free_bmp(*b);
+    if (g_look.theme) CloseThemeData(g_look.theme);
+    g_look = saved;
+    return c;
+}
+
+void set_longhorn(bool longhorn) { set_look(longhorn, false); }
+
+void set_look(bool groups, bool xp_colours)
+{
+    xp_colours = groups && xp_colours;
+    if (!g_wnd || (groups == g_grp && xp_colours == g_xpcol)) return;
     if (g_rename) end_rename(false);
-    g_grp = longhorn;
+    g_grp = groups;
+    g_xpcol = xp_colours;
     if (!g_grp && g_filter) { DestroyWindow(g_filter); g_filter = nullptr; }
     load_look(g_wnd);
     make_fonts();

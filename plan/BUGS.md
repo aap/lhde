@@ -10,6 +10,9 @@ file (plan/*.md); wishes are plan/IDEAS.md. "(check)" marks an item that may alr
   Ctrl+3..5 and the Zoom slider now that view_menu = toolbar hides the pane's view button (a stops section in it, if wanted).
 - 2026-12-25 LISTVIEW_TrackMouse (wine's list view: after a press, until a move or the release) peeks without waiting: it spins a core
   while a box or menu runs inside it (seen with the band's editor before its save was deferred).
+- 2026-12-25 The Longhorn views (and the XP-extended look's) lose the selection on a Shift or Super press under Xvfb without a window
+  manager (slate4051, `xdotool key shift` after --select: the band says "5 items"); XP's Details keeps it. Maybe the listview's keys.
+- 2026-12-25 A view change that refills the list (thumbview::enter_at, e.g. Icons 48 -> 96) drops the selection in the Longhorn views.
 - 2026-11-16 flxp never sets NO_HEADER_PIXMAP (dwmapi's DWMWA_FLXP_FRAME_FLAGS masks bit 4 off), so under jade4074/slate4074 luxwm
   renders a _LHWM_HEADER_PIXMAP for the navbar header, which draws itself, on every focus change and resize (CLIENT-PROTOCOL.md says it does).
 - 2026-11-16 aap: in Details only the area around an unselected row's text counts as the file (hover, click), a selected one's whole row

@@ -22,10 +22,14 @@
 // the last slot "more" when they do not all fit. Its background is the command
 // bar's: the theme's per-folder Rebar.BACKGROUND strip (lhbar), or with
 // taskpane_background = aurora the Longhorn demo's aurora bitmaps by folder kind.
+// The XP-extended look (set_xpx) makes it 5048's details pane under the list: the item's icon, name and type, its
+// properties as "Label : value" in columns, the tasks right of them; compact 68 rows (5048's), expanded the editable
+// fields as the band has them.
 #pragma once
 #include <memory>
 #include <string>
 #include <vector>
+#include "places.h"
 #include "shell/details.h"
 #include "shell/namespace.h"
 #include "w32/w32.h"
@@ -42,6 +46,10 @@ struct Callbacks {
 };
 
 bool wanted();                       // taskpane= (flxp.ini, FLXP_TASKPANE, --taskpane): default off
+// The XP-extended look's details pane (before create): the band at the bottom in 5048's details-pane idiom (taskpane.cpp
+// layout_xpx), in colours made from the shellstyle's (c), small by default (details_pane_compact, details_pane_height)
+void set_xpx(bool on, const places::XpColors& c);
+bool xpx();
 int height();                        // the band's rows (compact: 48; expanded: taskpane_height)
 bool bottom();                       // the band goes under the list (Explorer.taskpane = bottom), else under the command bar
 int hang();                          // the rows the preview may hang out of the band (over the left pane)

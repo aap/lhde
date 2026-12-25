@@ -59,6 +59,11 @@ void set_session_theme(const SessionTheme& t);
 std::string theme_icons(const std::string& fallback = "");
 std::string theme_chrome();
 std::string theme_taskbar();
+// The Explorer's look (docs/SETTINGS.md `look`, docs/THEME-FORMAT.md Explorer.look): flxp.ini's look = xp | xpx | longhorn
+// (FLXP_LOOK) when set and not `theme`, else the theme's Explorer.look (xp | xpx), else its chrome: longhorn, xp, or auto
+// (the Longhorn look while luxwm runs). xpx is the XP-extended look, a vision look: XP's chrome with the Longhorn panes.
+// `why`: where it came from.
+std::string explorer_look(std::string* why = nullptr);
 
 // flxp's keys with a theme default under them, from the session theme's record (FLXP_<KEY> in the environment, then
 // flxp.ini, win). The mapping:

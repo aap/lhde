@@ -74,12 +74,31 @@ int g_exp_h = EXP_DEFAULT;
 bool g_compact;
 int H = EXP_DEFAULT;                   // the current height
 
-int effective() { return g_compact || g_room - g_exp_h < LIST_MIN ? COMPACT_H : g_exp_h; }
+bool g_xpx;                            // the XP-extended look's details pane (set_xpx)
+// The XP-extended look's details pane (a vision look; the measurements are 5048's details pane, from its Explorer
+// shots): compact it is 5048's band, 66 rows under a 2-row edge (a light grey row, then a dark one), the item's 64 px
+// icon 2 rows below the edge at x 10, the name at x 88 in Tahoma 16 px (5048: Segoe UI, cap height 11) vertically
+// centred, the properties as "Label : value" (5048: labels right-aligned before a spaced colon, the value 4 px after
+// it, 8 pt, rows 21 px apart from 6 rows below the edge, "Show all properties..." in the last slot), the band a
+// horizontal gradient dark at both ends and light in the middle (5048: 68,85,137 to 113,151,200). What is ours (taste):
+// the colours from the shellstyle the XP chrome uses, XP's Tahoma, the type under the name (Vista's later pane), the
+// columns of properties (5048 showed one), the tasks right of them (the XP task pane they replace), and the expanded
+// form: the 4051 band's editable fields at the bigger icon.
+const int XPX_EDGE = 2, XPX_COMPACT = XPX_EDGE + 66, XPX_ICON = 64, XPX_ICON_X = 10, XPX_NAME_X = 88, XPX_NAME_W = 200,
+          XPX_ROW_Y = XPX_EDGE + 6, XPX_ROW_H = 21, XPX_LABEL_MAX = 110, XPX_VALUE_W = 140, XPX_COL_GAP = 24;
+COLORREF g_x_edge = RGB(68, 85, 137), g_x_centre = RGB(113, 151, 200), g_x_text = RGB(255, 255, 255),
+         g_x_label = RGB(228, 228, 228), g_x_line1 = RGB(170, 170, 170), g_x_line2 = RGB(61, 61, 61);
+int compact_h() { return g_xpx ? XPX_COMPACT : COMPACT_H; }
+int split_h() { return g_xpx ? (XPX_COMPACT + EXP_MIN) / 2 : SPLIT; }
+const char* key_compact() { return g_xpx ? "details_pane_compact" : "taskpane_compact"; }
+const char* key_height() { return g_xpx ? "details_pane_height" : "taskpane_height"; }
+int effective() { return g_compact || g_room - g_exp_h < LIST_MIN ? compact_h() : g_exp_h; }
 // the band's first row in the bitmap render() makes: what hangs over the left pane is below the band at the top, above it at
 // the bottom
 int band_y() { return g_bottom ? HANG : 0; }
-bool read_bottom() { return shell::session_theme().value("Explorer.taskpane") == "bottom"; }   // the theme's: top | bottom
-bool small() { return H == COMPACT_H; }
+// the theme's: top | bottom; the XP-extended look's details pane is always at the bottom
+bool read_bottom() { return g_xpx || shell::session_theme().value("Explorer.taskpane") == "bottom"; }
+bool small() { return H == compact_h(); }
 int box_x() { return PAD; }
 int box_w() { return H + 8; }
 int text_x() { return PAD + box_w() + PAD; }
@@ -107,7 +126,8 @@ preview::Pictures* g_pics;
 std::vector<Link> g_links;
 std::vector<Text> g_texts;             // the count, the title and the values
 RECT g_more = {}, g_props = {};        // "more", "all properties..." (empty: none)
-struct EditRow { RECT r; std::string id, raw; size_t text; };   // an editable value: where, which property, g_texts' index
+const char* g_props_text = "all properties...";   // (the details pane: 5048's "Show all properties...")
+struct EditRow { RECT r; std::string id, raw; size_t text; int edit_w = 0; };   // an editable value: where, which property, g_texts' index, the editor's width (0: the column's)
 std::vector<EditRow> g_rows;
 struct Swatch { RECT r; COLORREF color; };   // the item's colour, a square after its name
 std::vector<Swatch> g_swatches;
@@ -268,6 +288,85 @@ void redraw()
     if (g_hang) InvalidateRect(g_hang, nullptr, FALSE);
 }
 
+void layout_tasks(HDC dc, int w, int w0, bool sel);
+
+// the details pane's picture box: 64 px compact (5048), 96 expanded; its top-left
+int xpx_icon() { return small() ? XPX_ICON : 96; }
+int xpx_icon_y() { return small() ? XPX_EDGE + 2 : XPX_EDGE + 8; }
+
+// The details pane (XP-extended look): the name (and the type) beside the picture, the properties as "Label : value"
+// in columns of rows, "Show all properties..." in the slot after them, the tasks right of that
+void layout_xpx(HDC dc, int w)
+{
+    using shell::details::Row;
+    bool sel = g_info.kind != Kind::Location, compact = small();
+    int isz = xpx_icon(), nx = XPX_ICON_X + isz + (XPX_NAME_X - XPX_ICON_X - XPX_ICON);
+    // the title: 5048's "8 items" for the folder, the name, "N items selected"; one item's type under it
+    std::string title = sel ? shell::details::lh_title(g_info) : std::to_string(g_info.count) + shell::details::lh_items_word(g_info.count);
+    std::string type;
+    std::vector<const Row*> rs;
+    for (const Row& r : g_info.rows) {
+        if (r.id == "type" && g_info.kind == Kind::One) { type = !r.xp.empty() ? r.xp : r.lh; continue; }
+        if (r.id == "color") continue;
+        if (sel ? r.lh_rank >= 0 : r.xp_rank >= 0) rs.push_back(&r);
+    }
+    std::stable_sort(rs.begin(), rs.end(), [&](const Row* a, const Row* b) { return sel ? a->lh_rank < b->lh_rank : a->xp_rank < b->xp_rank; });
+    struct Pair { std::string label, value, id, raw; bool editable; };
+    std::vector<Pair> pairs;
+    for (const Row* r : rs) {
+        // 4051's short values (a date without its weekday), XP's where 4051 has none
+        Pair p{ r->label.empty() ? "Type" : r->label, !r->lh.empty() ? r->lh : r->xp, r->id, r->raw, r->editable && g_info.kind == Kind::One };
+        if (p.value.empty()) {
+            if (!p.editable || compact || r->invitation.empty()) continue;   // the invitations: expanded only
+            p.value = r->invitation;
+        }
+        pairs.push_back(p);
+    }
+    int name_h = text_size(dc, F_ITEMS, "Ag").cy, line_h = text_size(dc, F_LINE, "Ag").cy;
+    int block = name_h + (type.empty() ? 0 : 2 + line_h);
+    int ty = compact ? XPX_EDGE + (H - XPX_EDGE - block) / 2 : xpx_icon_y();
+    int px0 = nx + XPX_NAME_W;
+    put_top(dc, F_ITEMS, title, nx, ty, g_x_text, px0 - 12);
+    if (!type.empty()) put_top(dc, F_LINE, type, nx, ty + name_h + 2, g_x_label, px0 - 12);
+    // the properties: rows of the column from XPX_ROW_Y, as many as the band holds (compact: 3)
+    int rows = imax(1, (H - XPX_ROW_Y - 17) / XPX_ROW_H + 1);
+    int lw = 0;
+    for (const Pair& p : pairs) lw = imax(lw, (int)text_size(dc, F_LINE, p.label).cx);
+    lw = imin(lw, XPX_LABEL_MAX);
+    int colw = lw + 10 + XPX_VALUE_W + XPX_COL_GAP;
+    // as many columns as the properties need (and "Show all properties..."), at most 3 and what the width holds; the
+    // tasks get what is left
+    int need = (int)((pairs.size() + (sel ? 1 : 0) + (size_t)rows - 1) / (size_t)rows);
+    int cols = imax(1, imin(imin(3, need), (w - px0) / colw));
+    size_t slots = (size_t)(cols * rows), n = pairs.size() + (sel ? 1 : 0) <= slots ? pairs.size() : slots - (sel ? 1 : 0);
+    if (w - px0 < lw + 40) n = 0;   // too narrow: the name alone
+    size_t i = 0;
+    for (; i < n; i++) {
+        const Pair& p = pairs[i];
+        int cx = px0 + (int)(i / (size_t)rows) * colw, y = XPX_ROW_Y + (int)(i % (size_t)rows) * XPX_ROW_H;
+        int lx = cx + lw - (int)text_size(dc, F_LINE, p.label).cx;
+        put_top(dc, F_LINE, p.label, imax(cx, lx), y, g_x_label, cx + lw);
+        put_top(dc, F_LINE, ":", cx + lw + 3, y, g_x_label);
+        put_top(dc, F_LINE, p.value, cx + lw + 10, y, g_x_text, cx + lw + 10 + XPX_VALUE_W);
+        if (p.editable) {
+            RECT r = g_texts.back().r;
+            if (r.right - r.left < XPX_VALUE_W / 3) r.right = r.left + XPX_VALUE_W / 3;
+            EditRow er{ r, p.id, p.raw, g_texts.size() - 1 };
+            er.edit_w = XPX_VALUE_W;
+            g_rows.push_back(er);
+        }
+    }
+    int used = n ? (int)((n - 1) / (size_t)rows + 1) : 0;
+    if (sel && w - px0 >= lw + 40) {   // "Show all properties..." in the next slot (5048: under the values)
+        int cx = px0 + (int)(i / (size_t)rows) * colw, y = XPX_ROW_Y + (int)(i % (size_t)rows) * XPX_ROW_H;
+        SIZE ps = text_size(dc, F_LINE, g_props_text);
+        int x = cx + lw + 10 - (n ? 0 : lw + 10);
+        g_props = RECT{ x, y, x + ps.cx, y + ps.cy };
+        used = (int)(i / (size_t)rows) + 1;
+    }
+    layout_tasks(dc, w, used ? px0 + used * colw - XPX_COL_GAP + 8 : px0, sel);
+}
+
 // Where everything goes for the width w (layout() with the window's)
 void layout_for(HDC dc, int w)
 {
@@ -276,6 +375,7 @@ void layout_for(HDC dc, int w)
     g_rows.clear();
     g_swatches.clear();
     g_more = g_props = RECT{};
+    if (g_xpx) { layout_xpx(dc, w); return; }
     bool sel = g_info.kind != Kind::Location;
     int w0;   // the preview's natural width
     if (!sel) {
@@ -340,7 +440,12 @@ void layout_for(HDC dc, int w)
             g_props = RECT{ tx, props_top, tx + ps.cx, props_top + ps.cy };
         }
     }
-    // the tasks right of the preview
+    layout_tasks(dc, w, w0, sel);
+}
+
+// the tasks right of w0 (the preview's natural width), 8 px after it; none when fewer than TASK_MIN px are left
+void layout_tasks(HDC dc, int w, int w0, bool sel)
+{
     int x0 = w0 + 8;
     if (w - w0 < TASK_MIN) return;
     const Task* t = sel ? ITEM_TASKS : FOLDER_TASKS;
@@ -379,6 +484,19 @@ void layout_for(HDC dc, int w)
     g_more = RECT{ x, y, x + more_w, y + 16 };
 }
 
+// FLXP_TRACE_DETAILS=1: what the band shows after each layout (for scripts): "details: xpx|band H compact|expanded |
+// text | text ..." (the title first, then each label, value, task in the order laid out)
+void trace()
+{
+    static bool on = getenv("FLXP_TRACE_DETAILS") != nullptr;
+    if (!on) return;
+    std::string out = std::string("details: ") + (g_xpx ? "xpx " : "band ") + std::to_string(H) + (small() ? " compact" : " expanded");
+    for (const Text& t : g_texts) out += " | " + t.text;
+    if (g_props.right > g_props.left) out += std::string(" | ") + g_props_text;
+    for (const Link& l : g_links) out += " | task " + l.text;
+    fprintf(stderr, "%s\n", out.c_str());
+}
+
 void layout()
 {
     if (!g_wnd) return;
@@ -386,6 +504,7 @@ void layout()
     HDC dc = GetDC(g_wnd);
     layout_for(dc, rc.right);
     ReleaseDC(g_wnd, dc);
+    trace();
     redraw();
 }
 
@@ -445,7 +564,7 @@ void draw_icon(HDC dc, const std::string& key, int size, int x, int y, int alpha
 
 // a selected folder: its picture as the Icons view composes it, at the icon's size (128, compact 48)
 bool folder_picture() { return g_pictures_ok && g_info.kind == Kind::One && g_info.folder && !g_info.path.empty() && g_info.path[0] == '/'; }
-int icon_size() { return small() ? 48 : 128; }
+int icon_size() { return g_xpx ? xpx_icon() : small() ? 48 : 128; }
 
 void notify_pictures()
 {
@@ -473,9 +592,38 @@ void draw_framed(HDC dc, HBITMAP bmp, int bw, int bh, int x, int y, int alpha)
     preview::blend(dc, bmp, x + 2, y + 2, bw, bh, alpha);
 }
 
+// the details pane's picture: the item's picture framed (a few of the selection's stacked behind it, 3 px up and left
+// each), else its icon (a folder: as the Icons view composes it), inside the box at the left
+void draw_preview_xpx(HDC dc)
+{
+    int sz = xpx_icon(), bx = XPX_ICON_X, by = xpx_icon_y();
+    std::string key = g_info.kind == Kind::Location ? (g_folder ? g_folder->icon() : "folder") : g_info.icon;
+    struct Pic { HBITMAP bmp; int w, h; };
+    std::vector<Pic> pics;
+    for (size_t i = 0; g_pics && g_pictures_ok && g_info.kind != Kind::Location && i < g_info.previews.size() && i < 3; i++) {
+        Pic p = {};
+        p.bmp = g_pics->get(g_info.previews[i], sz - 4 - 6, sz - 4 - 6, &p.w, &p.h);
+        if (p.bmp) pics.push_back(p);
+    }
+    if (pics.empty()) {
+        HBITMAP fb = nullptr; int fw = 0, fh = 0;
+        if (g_pics && folder_picture()) fb = g_pics->get_folder(g_info.path, sz, &fw, &fh);
+        if (fb) preview::blend(dc, fb, bx + (sz - fw) / 2, by + sz - fh, fw, fh);
+        else draw_icon(dc, key.empty() ? "document" : key, sz, bx, by, 255);
+        return;
+    }
+    for (int i = (int)pics.size() - 1; i >= 0; i--) {
+        const Pic& p = pics[(size_t)i];
+        int x = bx + (sz - p.w - 4) / 2 + 3 * ((int)pics.size() - 1 - i) - 3 * ((int)pics.size() - 1) / 2;
+        int y = by + (sz - p.h - 4) / 2 - 3 * i + 3 * ((int)pics.size() - 1) / 2;
+        draw_framed(dc, p.bmp, p.w, p.h, x, y, 255);
+    }
+}
+
 // the preview box: the picture(s) or the icon; nothing selected the folder's image faded
 void draw_preview(HDC dc)
 {
+    if (g_xpx) { draw_preview_xpx(dc); return; }
     int bx = box_x(), bw = box_w();
     if (g_info.kind == Kind::Location) {
         std::string key = g_folder ? g_folder->icon() : "folder";
@@ -525,8 +673,31 @@ void draw_preview(HDC dc)
     }
 }
 
+// the details pane's band: the horizontal gradient, dark at both ends, light in the middle, under the 2-row edge
+void paint_background_xpx(HDC dc, int w)
+{
+    for (int x = 0; x < w; x++) {
+        int d = w > 1 ? abs(2 * x - (w - 1)) : 0, den = imax(1, w - 1);   // 0 in the middle, den at the ends
+        COLORREF c = RGB(GetRValue(g_x_centre) + (GetRValue(g_x_edge) - GetRValue(g_x_centre)) * d / den,
+                         GetGValue(g_x_centre) + (GetGValue(g_x_edge) - GetGValue(g_x_centre)) * d / den,
+                         GetBValue(g_x_centre) + (GetBValue(g_x_edge) - GetBValue(g_x_centre)) * d / den);
+        HBRUSH b = CreateSolidBrush(c);
+        RECT r = { x, XPX_EDGE, x + 1, H };
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+    }
+    COLORREF lines[2] = { g_x_line1, g_x_line2 };
+    for (int i = 0; i < XPX_EDGE; i++) {
+        HBRUSH b = CreateSolidBrush(lines[i]);
+        RECT r = { 0, i, w, i + 1 };
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+    }
+}
+
 void paint_background(HDC dc, int w)
 {
+    if (g_xpx) { paint_background_xpx(dc, w); return; }
     load_aurora();
     if (g_aurora) {
         // the aurora over the width, its middle rows (the demo shows ~150 of 180)
@@ -595,12 +766,12 @@ HBITMAP render(HDC wdc, int w)
         DeleteObject(fill);
     }
     if (g_props.right > g_props.left)
-        draw_text(dc, Text{ "all properties...", g_props, g_hot == -3 ? F_LINE_U : F_LINE, g_hot == -3 ? MORE_HOT : MORE_TEXT });
+        draw_text(dc, Text{ g_props_text, g_props, g_hot == -3 ? F_LINE_U : F_LINE, g_hot == -3 ? MORE_HOT : g_xpx ? g_x_text : MORE_TEXT });
     for (size_t i = 0; i < g_links.size(); i++) {
         const Link& l = g_links[i];
         if (!l.icon.empty()) draw_icon(dc, l.icon, 16, l.r.left, l.r.top, 255);
         RECT r = l.r; r.left += 20; r.top -= 1;
-        draw_text(dc, Text{ l.text, r, (int)i == g_hot ? F_TASK_U : F_TASK, TASK_TEXT });
+        draw_text(dc, Text{ l.text, r, (int)i == g_hot ? F_TASK_U : F_TASK, g_xpx ? g_x_label : TASK_TEXT });
     }
     if (g_more.right > g_more.left) {
         // more: imageres 4110's 5 x 3 down arrow, then the word
@@ -732,7 +903,7 @@ void open_editor(size_t row)
     g_edit_raw = r.raw;
     g_edit_path = g_info.path;
     int lh = r.r.bottom - r.r.top;
-    int x = r.r.left - 3, w = COL - 4;
+    int x = r.r.left - 3, w = r.edit_w > 0 ? r.edit_w : COL - 4;
     g_edit = CreateWindowExW(0, L"Edit", (LPCWSTR)W(r.raw).c_str(), WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
                              x, r.r.top - 3, w, lh + 6, g_wnd, nullptr, nullptr, nullptr);
     if (!g_edit) return;
@@ -789,8 +960,8 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CAPTURECHANGED:
         if (g_sizing) {
             g_sizing = false;
-            shell::write_setting("taskpane_compact", g_compact ? "1" : "0");
-            shell::write_setting("taskpane_height", std::to_string(g_exp_h).c_str());
+            shell::write_setting(key_compact(), g_compact ? "1" : "0");
+            shell::write_setting(key_height(), std::to_string(g_exp_h).c_str());
         }
         return 0;
     case WM_MOUSEMOVE: {
@@ -798,7 +969,7 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (g_sizing) {
             POINT s = p; ClientToScreen(h, &s);
             int want = g_size_h0 + (g_bottom ? g_size_y0 - s.y : s.y - g_size_y0);   // at the bottom it grows upwards
-            bool compact = want < SPLIT;
+            bool compact = want < split_h();
             int eh = g_exp_h;
             if (!compact) eh = want < EXP_MIN ? EXP_MIN : want;
             else if (!g_size_compact0) eh = g_size_h0;   // expands again to where it was
@@ -873,6 +1044,35 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 bool wanted() { return shell::setting_flag("taskpane", false); }
 
+void set_xpx(bool on, const places::XpColors& c)
+{
+    g_xpx = on;
+    g_props_text = on ? "Show all properties..." : "all properties...";
+    if (!on) return;
+    // the band's colours from the task pane it stands for (taste): the ends its section titles' colour darkened by a
+    // fifth, the middle halfway to the pane's light end; classic: the active caption's two colours and its text
+    auto mix = [](COLORREF a, COLORREF b, int num, int den) {
+        return RGB(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * num / den, GetGValue(a) + (GetGValue(b) - GetGValue(a)) * num / den,
+                   GetBValue(a) + (GetBValue(b) - GetBValue(a)) * num / den);
+    };
+    if (c.classic) {
+        g_x_edge = GetSysColor(COLOR_ACTIVECAPTION);
+        g_x_centre = mix(g_x_edge, GetSysColor(COLOR_GRADIENTACTIVECAPTION), 1, 2);
+        g_x_text = g_x_label = GetSysColor(COLOR_CAPTIONTEXT);
+        g_x_line1 = GetSysColor(COLOR_BTNHIGHLIGHT);
+        g_x_line2 = GetSysColor(COLOR_BTNSHADOW);
+    } else {
+        g_x_edge = mix(c.title, RGB(0, 0, 0), 1, 5);
+        g_x_centre = mix(c.title, c.pane1, 1, 2);
+        g_x_text = RGB(255, 255, 255);
+        g_x_label = RGB(228, 228, 228);   // 5048's labels and values
+        g_x_line1 = RGB(170, 170, 170);   // 5048's edge rows
+        g_x_line2 = RGB(61, 61, 61);
+    }
+}
+
+bool xpx() { return g_xpx; }
+
 int height() { return H; }
 bool bottom() { return g_bottom; }
 int hang() { return HANG; }
@@ -889,16 +1089,16 @@ void set_compact(bool on)
 {
     g_compact = on;
     H = effective();
-    shell::write_setting("taskpane_compact", on ? "1" : "0");
+    shell::write_setting(key_compact(), on ? "1" : "0");
     if (g_wnd) { notify_pictures(); layout(); }
 }
 
 HWND create(HWND frame, const Callbacks& cb)
 {
     g_cb = cb;
-    int eh = atoi(shell::setting("taskpane_height", "126").c_str());
+    int eh = atoi(shell::setting(key_height(), "126").c_str());
     g_exp_h = eh < EXP_MIN ? EXP_MIN : eh > EXP_MAX ? EXP_MAX : eh;
-    g_compact = shell::setting_flag("taskpane_compact", false);
+    g_compact = shell::setting_flag(key_compact(), g_xpx);   // the details pane: small by default
     g_bottom = read_bottom();
     H = effective();
     make_fonts();
@@ -930,6 +1130,8 @@ void destroy()
     g_tracking = false;
     delete g_pics;
     g_pics = nullptr;
+    g_xpx = false;   // (set_xpx again before the next create)
+    g_props_text = "all properties...";
 }
 
 HWND window() { return g_wnd; }
@@ -952,6 +1154,7 @@ void set_details(const Info& in, bool pictures)
 
 void theme_changed()
 {
+    if (g_xpx && g_wnd) set_xpx(true, places::xp_colors(GetParent(g_wnd)));   // the new style's colours
     g_bottom = read_bottom();   // (the explorer lays the band out again)
     g_aurora_looked = false;
     g_aurora_file = "-";

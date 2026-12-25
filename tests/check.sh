@@ -8,7 +8,7 @@
 #   headless/*   Xvfb and xdotool (clipboard.sh also xclip, luxshot.sh, luxattr.sh and properties.sh getfattr and setfattr, luxpad.sh python3, luxview.sh xprop, xwininfo and ImageMagick, mupf.sh and mupfmd.sh mupf (MuPDF), python3 and ImageMagick, mupftabs.sh mupf and python3, mupfheader.sh the same and xwininfo, an imported Longhorn style (picom for the glass), detailsrow.sh ImageMagick, filter.sh and runas.sh setfattr
 #                and the jade4074 style, alttab.sh xprop, xwininfo and ImageMagick, sidebar.sh xprop, xwininfo, xwd and ImageMagick, startmenu.sh xprop and python3, menushadow.sh
 #                xwininfo, xwd, xsetroot, xterm, python3 and ImageMagick, starticon.sh xprop and ImageMagick (luna when imported),
-#                thumbsmem.sh ImageMagick, slowpath.sh and slowpath-ui.sh python3 with PIL, thumbdocs.sh ImageMagick and pdftoppm or mutool (gs, ddjvu and c44 for its PS and DjVu), nowm.sh xprop, xwininfo and ImageMagick, fvwm2 when installed, xsession.sh xprop and
+#                thumbsmem.sh ImageMagick, slowpath.sh and slowpath-ui.sh python3 with PIL, thumbdocs.sh ImageMagick and pdftoppm or mutool (gs, ddjvu and c44 for its PS and DjVu), nowm.sh xprop, xwininfo and ImageMagick, fvwm2 when installed, xpx.sh ImageMagick (luna for its colours), xsession.sh xprop and
 #                dbus-daemon, picom when installed, fullscreen.sh xprop, xwininfo, xwd and ImageMagick, picom when installed, timerbusy.sh xwd, picom when installed, measure.sh python3, picom when installed (its demo part the imported preview-pane scene),
 #                activation.sh xprop, xwininfo, python3 and an imported Longhorn style, picom when installed); displays :71-:73,
 #                LHDE_TEST_DISPLAYS="A B C" for others
@@ -182,9 +182,14 @@ else
     # Default Programs: a role's program picked and applied (settings.ini, the role file), File Types' "Set by" the role
     tests/headless/defprogs.sh "$3" > "$T/defprogs.log" 2>&1; rc=$?
     result "headless/defprogs.sh$(grep -m1 '^skip' "$T/defprogs.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/defprogs.log"
-    # flxp's chrome without luxwm, with luxwm, after it, under fvwm2 (the Small header, the full one; the vision header: XP)
+    # flxp's chrome without luxwm, with luxwm, after it, under fvwm2 (the Small header, the full one; the vision header without
+    # its deco rows; flxp.ini's look over the theme's)
     tests/headless/nowm.sh "$1" > "$T/nowm.log" 2>&1; rc=$?
     result "headless/nowm.sh$(grep -m1 '^skip' "$T/nowm.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/nowm.log"
+    # the XP-extended look under luna: the places pane, the details pane (the selection's name and size), no status bar, Win+X,
+    # the Views drop-down's slider menu to Icons at 96 px; the XP look without the key as before
+    tests/headless/xpx.sh "$2" > "$T/xpx.log" 2>&1; rc=$?
+    result "headless/xpx.sh$(grep -m1 '^skip' "$T/xpx.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/xpx.log"
     # Super+R: the start menu's Run dialog through luxwm, luxshell and flxp-startmenu; [commands] run instead when set
     tests/headless/runkey.sh "$1" > "$T/runkey.log" 2>&1; rc=$?
     result "headless/runkey.sh$(grep -m1 '^skip' "$T/runkey.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/runkey.log"
