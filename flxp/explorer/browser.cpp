@@ -1250,7 +1250,7 @@ bool navigate(Browser& b, const std::string& path, bool record)
     if (changed) enter_folder(b);
     if (changed) folder_columns(b);                  // its own columns, else the default (XP's per-folder bag)
     if (changed) {
-        int v = b.remember_views ? views::lookup(f->path(), b.zoomable) : -1;
+        int v = b.remember_views ? views::lookup(f->path(), b.zoomable || b.xp_views) : -1;
         // the Longhorn views every time: whether thumbnails show depends on the folder (a network mount)
         if (b.zoomable) set_view(b, v >= 0 ? v : view_code(b), true);
         else if (v >= 0 && v != view_code(b)) set_view(b, v, true);
@@ -1698,6 +1698,10 @@ static void leave_longhorn(Browser& b, bool navigating)
 
 void set_view(Browser& b, int view, bool navigating)
 {
+    if (b.xp_views) {   // XP's List and Thumbnails as XP shows them, every other view the Longhorn one
+        int base = view & ZOOM_VIEW & ~VIEW_NONAMES_FLAG;
+        b.zoomable = base != LVS_LIST && base != VIEW_THUMBNAILS;
+    }
     if (b.zoomable) { lh_set(b, view_of_code(view), navigating); return; }
     leave_longhorn(b, navigating);
     view &= ZOOM_VIEW & ~VIEW_NONAMES_FLAG;   // (the views file is shared with the Longhorn frame)
