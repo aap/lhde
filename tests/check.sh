@@ -10,7 +10,8 @@
 #                xwininfo, xwd, xsetroot, xterm, python3 and ImageMagick, starticon.sh xprop and ImageMagick (luna when imported),
 #                thumbsmem.sh ImageMagick, slowpath.sh and slowpath-ui.sh python3 with PIL, thumbdocs.sh ImageMagick and pdftoppm or mutool (gs, ddjvu and c44 for its PS and DjVu), nowm.sh xprop, xwininfo and ImageMagick, fvwm2 when installed, xsession.sh xprop and
 #                dbus-daemon, picom when installed, fullscreen.sh xprop, xwininfo, xwd and ImageMagick, picom when installed, timerbusy.sh xwd, picom when installed, measure.sh python3, picom when installed (its demo part the imported preview-pane scene),
-#                activation.sh xprop, xwininfo, python3 and an imported Longhorn style, picom when installed); displays :71-:73,
+#                activation.sh xprop, xwininfo, python3 and an imported Longhorn style, picom when installed, luximport.sh python3 and a Windows
+#                tree with xp and 4074, as import-inspect.sh); displays :71-:73,
 #                LHDE_TEST_DISPLAYS="A B C" for others
 cd "$(dirname "$0")/.." || exit 1
 fails=0
@@ -82,6 +83,14 @@ result "mdtest ($(tail -n 1 "$T/mupf-md.log"))" $? "$T/mupf-md.log"
 # lhde-import's overwrite policy (kept without --force, written with it) on a scratch tree and a stand-in file
 tests/import-policy.sh > "$T/import.log" 2>&1
 result "import-policy ($(tail -n 1 "$T/import.log"))" $? "$T/import.log"
+# lhde-import --inspect / --only / --progress / --remove / --fetch-free and lhde-pack --everything over the Windows tree (read
+# only; the pack in $T, made once for this and headless/luximport.sh)
+TW=${LHDE_WINDOWS:-${XDG_DATA_HOME:-$HOME/.local/share}/lhde-windows}
+if [ -f "$TW/xp/source.ini" ] && [ -f "$TW/4074/source.ini" ] && tools/lhde-pack --everything "$TW" --out "$T" --name tree --no-annotate > "$T/tree-pack.log" 2>&1; then
+    export LHDE_TEST_PACK="$T/tree.zip"
+fi
+tests/import-inspect.sh > "$T/import-inspect.log" 2>&1; rc=$?
+result "import-inspect ($(tail -n 1 "$T/import-inspect.log"))" $rc "$T/import-inspect.log"
 # Display Properties' Desktop lists (flxp-settings --list desktop, no window) on a scratch home and Windows tree
 tests/settings-lists.sh > "$T/settings-lists.log" 2>&1
 result "settings-lists ($(tail -n 1 "$T/settings-lists.log"))" $? "$T/settings-lists.log"
@@ -253,6 +262,9 @@ else
     # the window and program icons (lhde_app_icon): Open With, Properties' Opens with, luxshell's task buttons, Alt+Tab
     tests/headless/appicons.sh "$1" > "$T/appicons.log" 2>&1; rc=$?
     result "headless/appicons.sh$(grep -m1 '^skip' "$T/appicons.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/appicons.log"
+    # luximport, the Install Windows Files wizard: the everything pack inspected, xp alone chosen and installed, luna then resolving
+    tests/headless/luximport.sh "$3" > "$T/luximport.log" 2>&1; rc=$?
+    result "headless/luximport.sh$(grep -m1 '^skip' "$T/luximport.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/luximport.log"
     # a double click on a file with user.lux.run runs that command
     tests/headless/runas.sh "$1" > "$T/runas.log" 2>&1; rc=$?
     result "headless/runas.sh$(grep -m1 '^skip' "$T/runas.log" | sed 's/^/ (/; s/$/)/')" $rc "$T/runas.log"

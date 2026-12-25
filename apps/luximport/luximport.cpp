@@ -446,6 +446,7 @@ INT_PTR CALLBACK contents_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             if (g_tree_serial != g_report_serial) { fill_tree(dlg); g_tree_serial = g_report_serial; }
             g_import_started = false;
             summarize(dlg);
+            PostMessageW(dlg, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(dlg, IDC_TREE), TRUE);   // the tree has the focus, as XP's first control
             return result(dlg, 0);
         case PSN_WIZBACK: return result(dlg, IDD_FILE);
         case PSN_WIZNEXT: summarize(dlg); return result(dlg, IDD_PROGRESS);
