@@ -1,0 +1,96 @@
+/* luximport's pages: the Install Windows Files wizard, in the measures of XP's Wizard97 (the "Add Hardware" and "Network Setup"
+ * wizards): exterior pages (welcome, completing) 317 x 193 DLU with the title at 115,8 in Verdana bold 12 and the text beside
+ * the watermark, interior pages 317 x 143 DLU under the header (title and subtitle), their controls indented 21 DLU.
+ * Build: make apps/luximport/luximport.res (mingw windres; the .res is checked in); embedded by luximport.cpp. */
+#include <windows.h>
+#include <commctrl.h>
+#include "resource.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+
+IDD_WELCOME DIALOGEX 0, 0, 317, 193
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Welcome to the Install Windows Files Wizard", IDC_TITLE, 115, 8, 195, 24
+    LTEXT           "This wizard installs what lhde draws with: the visual styles, icons, fonts and wallpapers of your own copy of Windows or Longhorn (a disc image, an installed system, a resource pack), or visual styles you have downloaded.\n\nlhde comes with no Microsoft files; the files go into your Windows folder, nowhere else.", IDC_WELCOME_TEXT, 115, 40, 195, 80
+    LTEXT           "", IDC_WELCOME_STATE, 115, 124, 195, 44
+    LTEXT           "To continue, click Next.", -1, 115, 176, 195, 8
+END
+
+IDD_TASK DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Select one:", -1, 21, 1, 275, 8
+    AUTORADIOBUTTON "&Install files from a disc image, a resource pack or a visual style", IDC_TASK_FILE, 27, 16, 269, 10, WS_GROUP | WS_TABSTOP
+    LTEXT           "An .iso of Windows XP, Longhorn, Vista or ReactOS, a pack made with lhde-pack, an .msstyles file, or a zip of downloaded styles.", -1, 39, 28, 257, 18
+    AUTORADIOBUTTON "&Download lhde's free resources", IDC_TASK_FREE, 27, 52, 269, 10
+    LTEXT           "", IDC_TASK_FREE_TEXT, 39, 64, 257, 26
+    AUTORADIOBUTTON "&See or remove what is installed", IDC_TASK_LIST, 27, 96, 269, 10
+    LTEXT           "The sources and styles in your Windows folder, and the themes they complete.", -1, 39, 108, 257, 18
+END
+
+IDD_FILE DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Type the location of the file, or click Browse to find it.", -1, 21, 1, 275, 8
+    LTEXT           "&File or folder:", -1, 21, 18, 275, 8
+    EDITTEXT        IDC_FILE_PATH, 21, 29, 219, 14, ES_AUTOHSCROLL
+    PUSHBUTTON      "B&rowse...", IDC_FILE_BROWSE, 246, 29, 50, 14
+    LTEXT           "The wizard reads: a disc image (.iso) or a WIM of Windows 2000, XP, Longhorn, Vista or ReactOS; a folder holding an installed Windows; a resource pack (.zip, .tar.zst, .tar.xz, or its folder); a visual style (.msstyles); a .zip, .rar or .7z of downloaded styles, or their folder.\n\nNothing is installed until you have seen what the file holds.", -1, 21, 52, 275, 56
+    LTEXT           "", IDC_FILE_STATUS, 21, 116, 275, 20
+END
+
+IDD_CONTENTS DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL         "", IDC_TREE, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 21, 1, 275, 102
+    LTEXT           "", IDC_CONTENTS_SUM, 21, 106, 275, 35
+END
+
+IDD_PROGRESS DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "", IDC_PROG_STATUS, 21, 1, 275, 8, SS_NOPREFIX | SS_PATHELLIPSIS
+    CONTROL         "", IDC_PROG_BAR, "msctls_progress32", WS_BORDER, 21, 13, 275, 10
+    EDITTEXT        IDC_PROG_LOG, 21, 30, 275, 110, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+END
+
+IDD_FINISH DIALOGEX 0, 0, 317, 193
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "Completing the Install Windows Files Wizard", IDC_TITLE, 115, 8, 195, 24
+    LTEXT           "", IDC_FIN_TEXT, 115, 40, 195, 34
+    LISTBOX         IDC_FIN_THEMES, 115, 76, 195, 66, LBS_NOINTEGRALHEIGHT | LBS_NOSEL | WS_VSCROLL | WS_BORDER
+    PUSHBUTTON      "Open &Display Properties", IDC_FIN_DISPLAY, 115, 148, 100, 14
+    LTEXT           "To close this wizard, click Finish.", -1, 115, 176, 195, 8
+END
+
+IDD_INSTALLED DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL         "", IDC_INST_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 21, 1, 275, 106
+    LTEXT           "", IDC_INST_SUM, 21, 112, 219, 28
+    PUSHBUTTON      "&Remove", IDC_INST_REMOVE, 246, 112, 50, 14, WS_DISABLED
+END
+
+IDD_FREE DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Install Windows Files"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT           "", IDC_FREE_TEXT, 21, 1, 275, 138
+END

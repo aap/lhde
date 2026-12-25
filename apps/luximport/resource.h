@@ -1,0 +1,32 @@
+/* luximport's resource ids (luximport.rc): the pages of the Install Windows Files wizard */
+#define IDD_WELCOME        100
+#define IDD_TASK           101
+#define IDD_FILE           102
+#define IDD_CONTENTS       103
+#define IDD_PROGRESS       104
+#define IDD_FINISH         105
+#define IDD_INSTALLED      106
+#define IDD_FREE           107
+
+#define IDC_TITLE          200
+#define IDC_WELCOME_TEXT   201
+#define IDC_WELCOME_STATE  202
+#define IDC_TASK_FILE      210
+#define IDC_TASK_FREE      211
+#define IDC_TASK_LIST      212
+#define IDC_TASK_FREE_TEXT 213
+#define IDC_FILE_PATH      220
+#define IDC_FILE_BROWSE    221
+#define IDC_FILE_STATUS    222
+#define IDC_TREE           230
+#define IDC_CONTENTS_SUM   231
+#define IDC_PROG_STATUS    240
+#define IDC_PROG_BAR       241
+#define IDC_PROG_LOG       242
+#define IDC_FIN_TEXT       250
+#define IDC_FIN_THEMES     251
+#define IDC_FIN_DISPLAY    252
+#define IDC_INST_LIST      260
+#define IDC_INST_REMOVE    261
+#define IDC_INST_SUM       262
+#define IDC_FREE_TEXT      270
